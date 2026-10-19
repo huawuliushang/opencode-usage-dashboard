@@ -1,5 +1,5 @@
 /* global Vue, echarts */
-const { createApp, reactive, computed, onMounted, nextTick, toRefs } = Vue;
+const { createApp, reactive, computed, onMounted, nextTick, toRefs, watch } = Vue;
 
 const DEFAULT_TZ_OFFSET = 480;
 
@@ -197,6 +197,10 @@ const app = createApp({
       return charts[id];
     }
 
+    function resizeCharts() {
+      for (const c of Object.values(charts)) c.resize();
+    }
+
     const accountSummary = computed(() => {
       if (!state.filters.accounts.length) return '全部账号';
       const names = state.filters.accounts.map(
@@ -297,6 +301,7 @@ const app = createApp({
       renderCostChart(ts);
       renderAccountChart(byAccount.items);
       renderModelChart(byModel.items);
+      requestAnimationFrame(resizeCharts);
     }
 
     function renderCostChart(ts) {
@@ -449,6 +454,14 @@ const app = createApp({
       loadActiveTab();
     }
 
+    watch(
+      () => state.activeTab,
+      (tab) => {
+        document.body.classList.toggle('is-dashboard', tab === 'dashboard');
+        if (tab === 'dashboard') requestAnimationFrame(resizeCharts);
+      },
+    );
+
     function onFilterChange() {
       loadActiveTab();
     }
@@ -542,6 +555,7 @@ const app = createApp({
     }
 
     onMounted(async () => {
+      document.body.classList.toggle('is-dashboard', state.activeTab === 'dashboard');
       await loadMeta();
       await loadActiveTab();
       await loadHealth();

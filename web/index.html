@@ -205,17 +205,19 @@
           </div>
           <div class="panel">
             <div class="panel-head"><h3>失败分布</h3></div>
-            <table class="table compact">
-              <thead><tr><th>状态</th><th>次数</th><th>成本</th></tr></thead>
-              <tbody>
-                <tr v-for="row in statusBreakdown" :key="row.key">
-                  <td>{{ row.label }}</td>
-                  <td>{{ fmtInt(row.requests) }}</td>
-                  <td>{{ fmtUsd(row.cost) }}</td>
-                </tr>
-                <tr v-if="!statusBreakdown.length"><td colspan="3" class="muted">暂无失败记录</td></tr>
-              </tbody>
-            </table>
+            <div class="panel-body">
+              <table class="table compact">
+                <thead><tr><th>状态</th><th>次数</th><th>成本</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in statusBreakdown" :key="row.key">
+                    <td>{{ row.label }}</td>
+                    <td>{{ fmtInt(row.requests) }}</td>
+                    <td>{{ fmtUsd(row.cost) }}</td>
+                  </tr>
+                  <tr v-if="!statusBreakdown.length"><td colspan="3" class="muted">暂无失败记录</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </section>
