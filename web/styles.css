@@ -173,3 +173,4 @@ textarea { width: 100%; resize: vertical; }
 
 .notice { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: #eaf7f0; color: #1c6b4b; font-size: 13px; }
 .notice.error { background: #fdeeee; color: #8c2f2b; }
+.notice.warn { background: #fdf6e7; color: #7a5510; }

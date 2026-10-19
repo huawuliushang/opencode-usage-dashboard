@@ -233,6 +233,14 @@ const app = createApp({
       return Math.min(100, Math.round(((b.cursor_from - b.gap_from) / total) * 100));
     });
 
+    // 库里最早数据明显晚于「可回填最早时间」→ 提示历史可能没补全
+    const historyGapHint = computed(() => {
+      const earliestInDb = state.meta.dateRange?.min;
+      const recoverable = state.health.earliestRecoverable;
+      if (!earliestInDb || !recoverable) return false;
+      return earliestInDb - recoverable > 86_400_000;
+    });
+
     function outcomeText(v) {
       return { succeeded: '成功', failed: '失败', rejected: '拒绝' }[v] || v;
     }
@@ -451,6 +459,25 @@ const app = createApp({
       setTimeout(loadSettings, 1500);
     }
 
+    async function rebootstrapHistory() {
+      const earliest = state.health.earliestRecoverable || Date.now() - 29 * 86_400_000;
+      const days = state.health.recoverableDays || 29;
+      if (!window.confirm(`将从 ${fmtTime(earliest)} 开始重新回溯最近 ${days} 天的历史数据，可能耗时几分钟。\n已存在的数据不会重复计算（按 ID 覆盖）。继续吗？`)) return;
+      state.settingsMessage = '已触发历史回溯，请在下方查看进度...';
+      try {
+        const res = await fetch('/api/sync/backfill', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ from: earliest, to: Date.now(), reason: 'manual_bootstrap' }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (data.job) state.settingsMessage = `已创建回填任务 #${data.job.id}：${fmtTime(data.job.gap_from)} 起`;
+      } catch (err) {
+        state.settingsMessage = `触发失败：${err.message}`;
+      }
+      setTimeout(loadSettings, 1500);
+    }
+
     async function parseCookie() {
       state.cookieError = '';
       state.cookieOk = '';
@@ -540,6 +567,7 @@ const app = createApp({
       statusMeters,
       exportUrl,
       backfillPct,
+      historyGapHint,
       rangeLabel,
       switchTab,
       onPresetChange,
@@ -553,6 +581,7 @@ const app = createApp({
       loadDashboard,
       manualSync,
       manualBackfill,
+      rebootstrapHistory,
       parseCookie,
       saveCookie,
     };

@@ -313,11 +313,91 @@ export function getActiveBackfill() {
   );
 }
 
+export function getCoveredUntil() {
+  return Number(getState('logs_covered_until', 0)) || 0;
+}
+
+/** 允许回溯的天数：不超过去重保留期（留安全边际） */
+export function recoverableDays() {
+  return Math.max(1, Math.min(config.bootstrapDays, config.retentionDays - config.backfillSafetyDays));
+}
+
+/** 当前时间点还能回填到的最早时刻 */
+export function earliestRecoverableAt(now = Date.now()) {
+  return now - recoverableDays() * 86_400_000;
+}
+
+/**
+ * 规划一个回填区间：
+ *  - 显式给了 from → 用它（超过保留期的部分由 runBackfill 截断并记录缺口）
+ *  - 没有水位（全新部署 / 删库重来）→ bootstrap，回溯 recoverableDays 天
+ *  - 有水位 → 从水位补到 to
+ * 关键点：**不会生成零长度任务**，否则会把水位错误地推进到 now，导致历史永远补不回来。
+ */
+export function planBackfill({ from, to, reason } = {}) {
+  const now = Date.now();
+  const gapTo = Number(to) > 0 ? Number(to) : now;
+  const explicitFrom = Number(from) > 0 ? Number(from) : 0;
+  const covered = getCoveredUntil();
+  const days = recoverableDays();
+
+  if (explicitFrom) {
+    return {
+      gapFrom: Math.min(explicitFrom, gapTo - 1000),
+      gapTo,
+      reason: reason || 'manual',
+      bootstrap: !covered,
+      days,
+    };
+  }
+  if (!covered) {
+    return {
+      gapFrom: earliestRecoverableAt(now),
+      gapTo: now,
+      reason: 'bootstrap',
+      bootstrap: true,
+      days,
+    };
+  }
+  return {
+    gapFrom: Math.min(covered, gapTo - 1000),
+    gapTo,
+    reason: reason || 'downtime',
+    bootstrap: false,
+    days,
+  };
+}
+
 export function createBackfillJob({ gapFrom, gapTo, reason = 'manual' }) {
+  let from = Number(gapFrom);
+  let to = Number(gapTo);
+  let why = reason;
+
+  // 防御：非法区间或零长度区间不允许入库，否则会把覆盖水位错误地推到 now
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) {
+    const plan = planBackfill({ reason });
+    from = plan.gapFrom;
+    to = plan.gapTo;
+    why = plan.reason;
+  }
+
   const active = getActiveBackfill();
   if (active) {
-    if (gapTo > active.gap_to) {
-      run('UPDATE backfill_jobs SET gap_to = ?, updated_at = ? WHERE id = ?', gapTo, Date.now(), active.id);
+    const newFrom = Math.min(Number(active.gap_from), from);
+    const newTo = Math.max(Number(active.gap_to), to);
+    const newCursor = Math.min(Number(active.cursor_from), newFrom);
+    if (newFrom !== active.gap_from || newTo !== active.gap_to || newCursor !== active.cursor_from) {
+      run(
+        `UPDATE backfill_jobs
+         SET gap_from = ?, gap_to = ?, cursor_from = ?, status = ?, updated_at = ?
+         WHERE id = ?`,
+        newFrom,
+        newTo,
+        newCursor,
+        active.status === 'done' ? 'pending' : active.status,
+        Date.now(),
+        active.id,
+      );
     }
     return get('SELECT * FROM backfill_jobs WHERE id = ?', active.id);
   }
@@ -327,10 +407,10 @@ export function createBackfillJob({ gapFrom, gapTo, reason = 'manual' }) {
     `INSERT INTO backfill_jobs
        (status, reason, gap_from, gap_to, cursor_from, pages_done, records_done, created_at, updated_at)
      VALUES ('pending', ?, ?, ?, ?, 0, 0, ?, ?)`,
-    reason,
-    gapFrom,
-    gapTo,
-    gapFrom,
+    why,
+    from,
+    to,
+    from,
     now,
     now,
   );
@@ -488,17 +568,14 @@ export async function logsTick({ force = false, drain = false } = {}) {
 
     let job = getActiveBackfill();
     if (!job) {
-      const covered = Number(getState('logs_covered_until', 0)) || 0;
+      const covered = getCoveredUntil();
       if (!covered) {
-        const days = Math.max(
-          1,
-          Math.min(config.bootstrapDays, config.retentionDays - config.backfillSafetyDays),
-        );
-        const gapFrom = Date.now() - days * 86_400_000;
-        job = createBackfillJob({ gapFrom, gapTo: Date.now(), reason: 'bootstrap' });
-        log(`首次启动：回溯 ${days} 天`);
+        const plan = planBackfill({ reason: 'bootstrap' });
+        job = createBackfillJob(plan);
+        log(`首次启动：回溯 ${plan.days} 天（${new Date(plan.gapFrom).toISOString()} 起）`);
       } else if (Date.now() - covered > config.gapThresholdMs) {
-        job = createBackfillJob({ gapFrom: covered, gapTo: Date.now(), reason: 'downtime' });
+        const plan = planBackfill({ reason: 'downtime' });
+        job = createBackfillJob(plan);
         log(`检测到 ${Math.round((Date.now() - covered) / 60_000)} 分钟缺口，开始回填`);
       }
     }
@@ -515,7 +592,7 @@ export async function logsTick({ force = false, drain = false } = {}) {
       return result;
     }
 
-    const covered = Number(getState('logs_covered_until', 0)) || 0;
+    const covered = getCoveredUntil();
     const since = Math.max(covered - config.syncOverlapMs, Date.now() - config.retentionDays * 86_400_000);
     const until = Date.now();
     const result = await syncRange({ since, until });
@@ -629,6 +706,9 @@ export function getHealth() {
     logsCoveredUntil: covered,
     gapMs: covered ? Math.max(0, now - covered) : null,
     gapMinutes: covered ? Math.round((now - covered) / 60_000) : null,
+    earliestRecoverable: earliestRecoverableAt(now),
+    recoverableDays: recoverableDays(),
+    needsBootstrap: !covered,
     lastSyncAt: Number(getState('logs_last_success', 0)) || null,
     lastAttemptAt: Number(getState('last_attempt_at', 0)) || null,
     lastError: getState('last_error', null),

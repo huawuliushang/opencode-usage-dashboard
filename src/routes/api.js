@@ -7,6 +7,7 @@ import {
   getActiveBackfill,
   getHealth,
   logsTick,
+  planBackfill,
   syncNow,
   syncStatus,
   statusTick,
@@ -526,11 +527,12 @@ export async function registerApi(app) {
     setState('auth_checked_at', now, now);
     setState('auth_error', null, now);
 
-    const covered = Number(get('SELECT value FROM sync_state WHERE key = ?', 'logs_covered_until')?.value) || now;
-    const job = createBackfillJob({ gapFrom: covered, gapTo: now, reason: 'cookie_expired' });
+    // 关键：水位为空（全新部署 / 删库）时必须回溯历史，而不是从 now 开始
+    const plan = planBackfill({ reason: 'cookie_expired' });
+    const job = createBackfillJob(plan);
     void logsTick({ force: true });
 
-    return { ok: true, backfillJob: job };
+    return { ok: true, backfillJob: job, bootstrap: plan.bootstrap };
   });
 
   app.post('/api/sync', async () => {
@@ -539,12 +541,14 @@ export async function registerApi(app) {
   });
 
   app.post('/api/sync/backfill', async (req) => {
-    const now = Date.now();
-    const covered = Number(req.body?.from) || Number(get('SELECT value FROM sync_state WHERE key = ?', 'logs_covered_until')?.value) || now - 86_400_000;
-    const to = Number(req.body?.to) || now;
-    const job = createBackfillJob({ gapFrom: covered, gapTo: to, reason: req.body?.reason || 'manual' });
+    const plan = planBackfill({
+      from: req.body?.from,
+      to: req.body?.to,
+      reason: req.body?.reason || 'manual',
+    });
+    const job = createBackfillJob(plan);
     void logsTick({ force: true });
-    return { job };
+    return { job, bootstrap: plan.bootstrap };
   });
 
   app.post('/api/status/refresh', async () => {

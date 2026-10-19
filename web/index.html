@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OpenCode 用量面板</title>
-  <link rel="stylesheet" href="/styles.css?v=6" />
+  <link rel="stylesheet" href="/styles.css?v=7" />
 </head>
 <body>
   <div id="app" v-cloak>
@@ -361,6 +361,7 @@
                 <tr><td>认证状态</td><td><span class="tag" :class="health.authStatus === 'ok' ? 'tag-succeeded' : 'tag-failed'">{{ health.authStatus }}</span></td></tr>
                 <tr><td>Cookie 文件</td><td>{{ authStatus.cookie && authStatus.cookie.exists ? '已配置' : '未配置' }}</td></tr>
                 <tr><td>数据覆盖至</td><td>{{ fmtTime(health.logsCoveredUntil) }}</td></tr>
+                <tr><td>可回填最早</td><td>{{ fmtTime(health.earliestRecoverable) }} <span class="muted small">（最近 {{ health.recoverableDays }} 天，更早的已被上游删除）</span></td></tr>
                 <tr><td>数据延迟</td><td>{{ health.gapMinutes == null ? '-' : health.gapMinutes + ' 分钟' }}</td></tr>
                 <tr><td>日志总数</td><td>{{ fmtInt(health.totalLogs) }}</td></tr>
                 <tr><td>轮询间隔</td><td>{{ Math.round((health.scheduler?.logIntervalMs || 0) / 60000) }} 分钟</td></tr>
@@ -370,8 +371,13 @@
             <div class="row" style="margin-top:12px">
               <button class="btn primary" @click="manualSync">立即同步</button>
               <button class="btn" @click="manualBackfill">立即回填缺口</button>
+              <button class="btn" @click="rebootstrapHistory">重新回溯历史</button>
             </div>
             <div class="notice" v-if="settingsMessage">{{ settingsMessage }}</div>
+            <div class="notice warn" v-if="historyGapHint">
+              注意：库里最早数据是 {{ fmtTime(meta.dateRange.min) }}，但可回填最早可到 {{ fmtTime(health.earliestRecoverable) }}，
+              历史可能没补全。建议点上方「重新回溯历史」补齐（在 {{ health.recoverableDays }} 天保留期内都能恢复）。
+            </div>
           </div>
 
           <div class="panel">
@@ -471,6 +477,6 @@
 
   <script src="/vendor/vue.global.prod.js"></script>
   <script src="/vendor/echarts.min.js"></script>
-  <script src="/app.js?v=6"></script>
+  <script src="/app.js?v=7"></script>
 </body>
 </html>
