@@ -1,0 +1,562 @@
+/* global Vue, echarts */
+const { createApp, reactive, computed, onMounted, nextTick, toRefs } = Vue;
+
+const DEFAULT_TZ_OFFSET = 480;
+
+function formatUsd(v) {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '-';
+  if (n === 0) return '$0';
+  if (Math.abs(n) < 0.01) return `$${n.toFixed(6)}`;
+  return `$${n.toFixed(4)}`;
+}
+
+function formatInt(v) {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '-';
+  return n.toLocaleString('zh-CN');
+}
+
+function formatMs(v) {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '-';
+  if (n < 1000) return `${Math.round(n)} ms`;
+  return `${(n / 1000).toFixed(2)} s`;
+}
+
+const app = createApp({
+  setup() {
+    const state = reactive({
+      meta: { accounts: [], models: [], dateRange: { totalLogs: 0 }, timezone: { offsetMinutes: DEFAULT_TZ_OFFSET } },
+      health: { authStatus: 'unknown', logsCoveredUntil: null, gapMinutes: null, backfill: null, scheduler: {}, totalLogs: 0 },
+      filters: { preset: '24h', customFrom: '', customTo: '', specificDate: '', accounts: [], model: '', category: 'inference', outcome: '', q: '' },
+      activeTab: 'dashboard',
+      autoRefresh: true,
+      loading: false,
+      clock: 0,
+      summary: {},
+      tsGroupBy: 'account',
+      statusBreakdown: [],
+      logs: { items: [], total: 0, page: 1, pageSize: 50, pageCount: 1, sort: 'started_at', order: 'desc' },
+      status: { snapshot: null },
+      accountsData: { accounts: [] },
+      authStatus: { cookie: {} },
+      cookieInput: '',
+      cookieError: '',
+      cookieOk: '',
+      cookiePreview: null,
+      parsingCookie: false,
+      settingsMessage: '',
+      savingCookie: false,
+      backfill: { active: null, last: null },
+      backfillHistory: [],
+      gaps: [],
+      detail: { open: false, data: null },
+    });
+
+    const charts = {};
+    const tzOffset = () => Number(state.meta.timezone?.offsetMinutes ?? DEFAULT_TZ_OFFSET);
+
+    function fmtTime(v) {
+      if (v === null || v === undefined || v === '') return '-';
+      let ms;
+      if (typeof v === 'number') ms = v;
+      else {
+        const parsed = Date.parse(v);
+        ms = Number.isFinite(parsed) ? parsed : null;
+      }
+      if (!ms) return '-';
+      return new Date(ms + tzOffset() * 60_000).toISOString().replace('T', ' ').slice(0, 19);
+    }
+
+    function pretty(v) {
+      if (v === null || v === undefined) return '';
+      if (typeof v === 'string') return v;
+      try {
+        return JSON.stringify(v, null, 2);
+      } catch {
+        return String(v);
+      }
+    }
+
+    const DAY = 86_400_000;
+
+    function todayLocalStr() {
+      return new Date(Date.now() + tzOffset() * 60_000).toISOString().slice(0, 10);
+    }
+
+    function localDayStart(dateStr) {
+      const [y, m, d] = String(dateStr).split('-').map(Number);
+      if (!y || !m || !d) return null;
+      return Date.UTC(y, m - 1, d) - tzOffset() * 60_000;
+    }
+
+    function range() {
+      const now = Date.now();
+      const p = state.filters.preset;
+
+      if (p === 'custom') {
+        const from = state.filters.customFrom ? new Date(state.filters.customFrom).getTime() : now - DAY;
+        const to = state.filters.customTo ? new Date(state.filters.customTo).getTime() : now;
+        return { from, to };
+      }
+      if (p === 'today') {
+        return { from: localDayStart(todayLocalStr()), to: now };
+      }
+      if (p === 'yesterday') {
+        const start = localDayStart(todayLocalStr()) - DAY;
+        return { from: start, to: start + DAY - 1 };
+      }
+      if (p === 'date') {
+        const start = localDayStart(state.filters.specificDate || todayLocalStr());
+        return { from: start, to: start + DAY - 1 };
+      }
+      if (p === '7d') {
+        const start = localDayStart(todayLocalStr()) - 6 * DAY;
+        return { from: start, to: now };
+      }
+      if (p === '30d') {
+        const start = localDayStart(todayLocalStr()) - 29 * DAY;
+        return { from: start, to: now };
+      }
+      return { from: now - 24 * 3_600_000, to: now };
+    }
+
+    const presetNames = {
+      today: '今天',
+      yesterday: '昨天',
+      '24h': '最近 24 小时',
+      '7d': '最近 7 天',
+      '30d': '最近 30 天',
+      date: '指定日期',
+      custom: '自定义区间',
+    };
+
+    const rangeLabel = computed(() => {
+      void state.clock; // 让时间范围随刷新更新
+      const { from, to } = range();
+      const name = presetNames[state.filters.preset] || '';
+      return `${name} · ${formatTimePart(from)} ~ ${formatTimePart(to)}`;
+    });
+
+    function formatTimePart(ts) {
+      return new Date(ts + tzOffset() * 60_000).toISOString().replace('T', ' ').slice(5, 16);
+    }
+
+    function onPresetChange() {
+      if (state.filters.preset === 'date' && !state.filters.specificDate) {
+        state.filters.specificDate = todayLocalStr();
+      }
+      loadActiveTab();
+    }
+
+    function queryParams(extra = {}) {
+      const { from, to } = range();
+      const p = new URLSearchParams();
+      p.set('from', String(from));
+      p.set('to', String(to));
+      p.set('category', state.filters.category || 'inference');
+      if (state.filters.model) p.set('model', state.filters.model);
+      if (state.filters.outcome) p.set('outcome', state.filters.outcome);
+      if (state.filters.q) p.set('q', state.filters.q);
+      for (const a of state.filters.accounts) p.append('account', a);
+      for (const [k, v] of Object.entries(extra)) {
+        if (v !== undefined && v !== null && v !== '') p.set(k, String(v));
+      }
+      return p;
+    }
+
+    async function api(path, params) {
+      const url = params ? `${path}?${params.toString()}` : path;
+      const res = await fetch(url, { headers: { accept: 'application/json' } });
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(`${res.status} ${text.slice(0, 200)}`);
+      }
+      return res.json();
+    }
+
+    function chart(id) {
+      const el = document.getElementById(id);
+      if (!el) return null;
+      if (!charts[id]) charts[id] = echarts.init(el);
+      return charts[id];
+    }
+
+    const accountSummary = computed(() => {
+      if (!state.filters.accounts.length) return '全部账号';
+      const names = state.filters.accounts.map(
+        (id) => state.meta.accounts.find((a) => a.id === id)?.name || id,
+      );
+      return names.length > 2 ? `已选 ${names.length} 个` : names.join('、');
+    });
+
+    const healthClass = computed(() => {
+      if (state.health.authStatus === 'expired') return 'bad';
+      if (state.health.gapMinutes != null && state.health.gapMinutes > 15) return 'warn';
+      return 'ok';
+    });
+
+    const healthText = computed(() => {
+      if (state.health.authStatus === 'expired') return '登录已过期';
+      if (state.health.gapMinutes != null && state.health.gapMinutes > 15) return '数据延迟';
+      return '同步正常';
+    });
+
+    const backfillText = computed(() => {
+      const b = state.health.backfill;
+      if (!b) return '';
+      const total = Math.max(1, (b.gapTo || 0) - (b.gapFrom || 0));
+      const done = Math.max(0, (b.cursorFrom || 0) - (b.gapFrom || 0));
+      return `${b.status} ${Math.round((done / total) * 100)}% · ${formatInt(b.recordsDone)} 条`;
+    });
+
+    const statusMeters = computed(() => {
+      const s = state.status.snapshot;
+      if (!s) return [];
+      return [
+        { key: 'fiveHour', label: '5 小时窗口', ...s.meters.fiveHour },
+        { key: 'week', label: '周窗口', ...s.meters.week },
+        { key: 'month', label: '月窗口', ...s.meters.month },
+      ].map((m) => ({ ...m, pct: Math.min(100, Math.round((m.pct || 0) * 1000) / 10) }));
+    });
+
+    const exportUrl = computed(() => `/api/export.csv?${queryParams().toString()}`);
+
+    const backfillPct = computed(() => {
+      const b = state.backfill.active;
+      if (!b) return 0;
+      const total = Math.max(1, b.gap_to - b.gap_from);
+      return Math.min(100, Math.round(((b.cursor_from - b.gap_from) / total) * 100));
+    });
+
+    function outcomeText(v) {
+      return { succeeded: '成功', failed: '失败', rejected: '拒绝' }[v] || v;
+    }
+
+    // ---- 加载 ----
+
+    async function loadMeta() {
+      const data = await api('/api/meta');
+      state.meta = data;
+      state.health = data.health;
+    }
+
+    async function loadHealth() {
+      try {
+        state.health = await api('/api/health');
+      } catch {
+        // ignore
+      }
+    }
+
+    async function loadDashboard() {
+      const params = queryParams();
+      const { from, to } = range();
+      const bucket = to - from <= 3 * 86_400_000 ? 'hour' : 'day';
+
+      const [summary, ts, byModel, byAccount, byStatus] = await Promise.all([
+        api('/api/stats/summary', params),
+        api('/api/stats/timeseries', queryParams({ bucket, groupBy: state.tsGroupBy })),
+        api('/api/stats/breakdown', queryParams({ by: 'model' })),
+        api('/api/stats/breakdown', queryParams({ by: 'account' })),
+        api('/api/stats/breakdown', queryParams({ by: 'status' })),
+      ]);
+
+      state.summary = summary;
+      state.statusBreakdown = byStatus.items
+        .filter((i) => {
+          const code = Number(i.key);
+          return Number.isFinite(code) ? code >= 400 : i.key !== '(unknown)';
+        })
+        .slice(0, 8);
+
+      await nextTick();
+      renderCostChart(ts);
+      renderAccountChart(byAccount.items);
+      renderModelChart(byModel.items);
+    }
+
+    function renderCostChart(ts) {
+      const c = chart('chart-cost');
+      if (!c) return;
+      c.setOption({
+        animation: false,
+        tooltip: { trigger: 'axis' },
+        legend: { top: 0, type: 'scroll' },
+        grid: { left: 56, right: 16, top: 36, bottom: 28 },
+        xAxis: { type: 'category', data: ts.buckets, axisLabel: { hideOverlap: true } },
+        yAxis: { type: 'value', axisLabel: { formatter: (v) => `$${v}` } },
+        series: ts.series.map((s) => ({
+          name: s.name,
+          type: 'line',
+          smooth: true,
+          showSymbol: false,
+          stack: state.tsGroupBy === 'none' ? undefined : 'total',
+          areaStyle: state.tsGroupBy === 'none' ? { opacity: 0.12 } : undefined,
+          data: s.cost,
+        })),
+      }, true);
+    }
+
+    function renderAccountChart(items) {
+      const c = chart('chart-account');
+      if (!c) return;
+      c.setOption({
+        animation: false,
+        tooltip: { trigger: 'item', formatter: (p) => `${p.name}<br/>${formatUsd(p.value)} (${p.percent}%)` },
+        legend: { bottom: 0, type: 'scroll' },
+        series: [{
+          type: 'pie',
+          radius: ['42%', '68%'],
+          center: ['50%', '44%'],
+          label: { formatter: '{b}\n{d}%', fontSize: 11 },
+          data: items.filter((i) => i.cost > 0).map((i) => ({ name: i.label, value: Number(i.cost.toFixed(6)) })),
+        }],
+      }, true);
+    }
+
+    function renderModelChart(items) {
+      const c = chart('chart-model');
+      if (!c) return;
+      const top = items.slice(0, 10).reverse();
+      c.setOption({
+        animation: false,
+        tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: (p) => `${p[0].name}<br/>${formatUsd(p[0].value)}` },
+        grid: { left: 140, right: 24, top: 16, bottom: 24 },
+        xAxis: { type: 'value', axisLabel: { formatter: (v) => `$${v}` } },
+        yAxis: { type: 'category', data: top.map((i) => i.label), axisLabel: { fontSize: 11 } },
+        series: [{ type: 'bar', data: top.map((i) => Number(i.cost.toFixed(6))), itemStyle: { color: '#3b6ef6', borderRadius: [0, 4, 4, 0] } }],
+      }, true);
+    }
+
+    async function loadLogs(page = state.logs.page) {
+      const params = queryParams({ page, pageSize: state.logs.pageSize, sort: state.logs.sort, order: state.logs.order });
+      const data = await api('/api/logs', params);
+      state.logs.items = data.items;
+      state.logs.total = data.total;
+      state.logs.page = data.page;
+      state.logs.pageSize = data.pageSize;
+      state.logs.pageCount = data.pageCount;
+    }
+
+    function sortLogs(field) {
+      if (state.logs.sort === field) state.logs.order = state.logs.order === 'desc' ? 'asc' : 'desc';
+      else {
+        state.logs.sort = field;
+        state.logs.order = 'desc';
+      }
+      loadLogs(1);
+    }
+
+    async function openDetail(id) {
+      state.detail = { open: true, data: null };
+      try {
+        state.detail.data = await api(`/api/logs/${id}`);
+      } catch (err) {
+        state.detail.data = { id, error: err.message };
+      }
+    }
+
+    async function loadStatus() {
+      const [snapshot, history] = await Promise.all([
+        api('/api/status/latest'),
+        api('/api/status/history', new URLSearchParams({ from: String(Date.now() - 7 * 86_400_000) })),
+      ]);
+      state.status.snapshot = snapshot.snapshot;
+      await nextTick();
+      const c = chart('chart-status');
+      if (c) {
+        c.setOption({
+          animation: false,
+          tooltip: { trigger: 'axis' },
+          legend: { top: 0 },
+          grid: { left: 64, right: 16, top: 36, bottom: 28 },
+          xAxis: {
+            type: 'category',
+            data: history.items.map((i) => fmtTime(i.capturedAt).slice(5, 16)),
+            axisLabel: { hideOverlap: true },
+          },
+          yAxis: { type: 'value', axisLabel: { formatter: (v) => `$${v}` } },
+          series: [
+            { name: '月用量', type: 'line', smooth: true, showSymbol: false, data: history.items.map((i) => i.monthUsedUsd) },
+            { name: '周用量', type: 'line', smooth: true, showSymbol: false, data: history.items.map((i) => i.weekUsedUsd) },
+            { name: '5 小时', type: 'line', smooth: true, showSymbol: false, data: history.items.map((i) => i.fiveHourUsedUsd) },
+          ],
+        }, true);
+      }
+    }
+
+    async function loadAccounts() {
+      state.accountsData = await api('/api/accounts');
+    }
+
+    async function loadSettings() {
+      const [health, auth, backfill, history, gaps] = await Promise.all([
+        api('/api/health'),
+        api('/api/auth/status'),
+        api('/api/backfill/current'),
+        api('/api/backfill/history'),
+        api('/api/gaps'),
+      ]);
+      state.health = health;
+      state.authStatus = auth;
+      state.backfill = backfill;
+      state.backfillHistory = history;
+      state.gaps = gaps;
+    }
+
+    async function loadActiveTab() {
+      state.loading = true;
+      try {
+        if (state.activeTab === 'dashboard') await loadDashboard();
+        else if (state.activeTab === 'logs') await loadLogs(1);
+        else if (state.activeTab === 'status') await loadStatus();
+        else if (state.activeTab === 'accounts') await loadAccounts();
+        else if (state.activeTab === 'settings') await loadSettings();
+      } catch (err) {
+        console.error('加载失败', err);
+        state.settingsMessage = `加载失败：${err.message}`;
+      } finally {
+        state.loading = false;
+      }
+    }
+
+    function switchTab(tab) {
+      state.activeTab = tab;
+      loadActiveTab();
+    }
+
+    function onFilterChange() {
+      loadActiveTab();
+    }
+
+    async function refreshAll() {
+      await loadMeta();
+      await loadActiveTab();
+    }
+
+    async function manualSync() {
+      state.settingsMessage = '已触发同步，稍后查看状态...';
+      await fetch('/api/sync', { method: 'POST' });
+      setTimeout(loadSettings, 2000);
+    }
+
+    async function manualBackfill() {
+      state.settingsMessage = '已触发回填...';
+      await fetch('/api/sync/backfill', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      setTimeout(loadSettings, 1500);
+    }
+
+    async function parseCookie() {
+      state.cookieError = '';
+      state.cookieOk = '';
+      state.cookiePreview = null;
+      if (!state.cookieInput.trim()) {
+        state.cookieError = '请先粘贴 curl 命令或 Cookie';
+        return;
+      }
+      state.parsingCookie = true;
+      try {
+        const res = await fetch('/api/auth/parse', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text: state.cookieInput }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        state.cookiePreview = data;
+      } catch (err) {
+        state.cookieError = err.message;
+      } finally {
+        state.parsingCookie = false;
+      }
+    }
+
+    async function saveCookie() {
+      state.cookieError = '';
+      state.cookieOk = '';
+      if (!state.cookieInput.trim()) {
+        state.cookieError = '请先粘贴 curl 命令或 Cookie';
+        return;
+      }
+      state.savingCookie = true;
+      try {
+        const res = await fetch('/api/auth/cookie', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ cookie: state.cookieInput.trim() }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        state.cookieOk = `校验通过，已创建回填任务 #${data.backfillJob?.id ?? '-'}`;
+        state.cookiePreview = null;
+        state.cookieInput = '';
+        await loadSettings();
+      } catch (err) {
+        state.cookieError = err.message;
+      } finally {
+        state.savingCookie = false;
+      }
+    }
+
+    onMounted(async () => {
+      await loadMeta();
+      await loadActiveTab();
+      await loadHealth();
+
+      setInterval(() => {
+        state.clock = Date.now();
+        loadHealth();
+      }, 30_000);
+      setInterval(() => {
+        state.clock = Date.now();
+        if (state.autoRefresh && document.visibilityState === 'visible' && !state.detail.open) {
+          loadActiveTab();
+        }
+      }, 30_000);
+
+      window.addEventListener('resize', () => {
+        for (const c of Object.values(charts)) c.resize();
+      });
+    });
+
+    return {
+      ...toRefs(state),
+      fmtUsd: formatUsd,
+      fmtInt: formatInt,
+      fmtMs: formatMs,
+      fmtTime,
+      pretty,
+      pct: (v) => `${((Number(v) || 0) * 100).toFixed(1)}%`,
+      outcomeText,
+      accountSummary,
+      healthClass,
+      healthText,
+      backfillText,
+      statusMeters,
+      exportUrl,
+      backfillPct,
+      rangeLabel,
+      switchTab,
+      onPresetChange,
+      onFilterChange,
+      refreshAll,
+      loadLogs,
+      sortLogs,
+      openDetail,
+      loadAccounts,
+      loadSettings,
+      loadDashboard,
+      manualSync,
+      manualBackfill,
+      parseCookie,
+      saveCookie,
+    };
+  },
+});
+
+app.mount('#app');

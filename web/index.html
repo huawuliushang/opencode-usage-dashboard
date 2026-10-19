@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenCode 用量面板</title>
+  <link rel="stylesheet" href="/styles.css?v=6" />
+</head>
+<body>
+  <div id="app" v-cloak>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">OC</span>
+        <div>
+          <div class="brand-title">OpenCode 用量面板</div>
+          <div class="brand-sub">{{ meta.accounts.length }} 个账号 · {{ fmtInt(meta.dateRange.totalLogs) }} 条记录</div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <span class="status-pill" :class="healthClass">
+          <i class="dot"></i>{{ healthText }}
+        </span>
+        <span class="muted">覆盖至 {{ fmtTime(health.logsCoveredUntil) }}</span>
+        <label class="checkbox">
+          <input type="checkbox" v-model="autoRefresh" /> 自动刷新
+        </label>
+        <button class="btn" @click="refreshAll" :disabled="loading">刷新</button>
+      </div>
+    </header>
+
+    <div class="banner" v-if="health.authStatus === 'expired'">
+      <div>
+        <b>登录已过期</b>：数据停在 {{ fmtTime(health.logsCoveredUntil) }}。请到「设置」更新 Cookie，随后会自动回填。
+      </div>
+      <button class="btn small" @click="activeTab = 'settings'">去更新</button>
+    </div>
+    <div class="banner warn" v-else-if="health.backfill && health.backfill.status !== 'done'">
+      <div>
+        <b>正在回填</b>：{{ backfillText }}
+      </div>
+      <button class="btn small" @click="activeTab = 'settings'">查看进度</button>
+    </div>
+    <div class="banner warn" v-else-if="health.gapMinutes > 15">
+      <div><b>数据可能延迟</b>：已覆盖至 {{ fmtTime(health.logsCoveredUntil) }}（约 {{ health.gapMinutes }} 分钟前）</div>
+    </div>
+
+    <section class="filters">
+      <div class="filter-row">
+        <div class="field">
+          <label>时间</label>
+          <select v-model="filters.preset" @change="onPresetChange">
+            <option value="today">今天</option>
+            <option value="yesterday">昨天</option>
+            <option value="24h">最近 24 小时</option>
+            <option value="7d">最近 7 天</option>
+            <option value="30d">最近 30 天</option>
+            <option value="date">指定日期</option>
+            <option value="custom">自定义区间</option>
+          </select>
+        </div>
+
+        <div class="field" v-if="filters.preset === 'date'">
+          <label>日期</label>
+          <input type="date" v-model="filters.specificDate" @change="onFilterChange" />
+        </div>
+
+        <template v-if="filters.preset === 'custom'">
+          <div class="field">
+            <label>开始</label>
+            <input type="datetime-local" v-model="filters.customFrom" @change="onFilterChange" />
+          </div>
+          <div class="field">
+            <label>结束</label>
+            <input type="datetime-local" v-model="filters.customTo" @change="onFilterChange" />
+          </div>
+        </template>
+
+        <div class="field">
+          <label>账号</label>
+          <details class="dropdown">
+            <summary>{{ accountSummary }}</summary>
+            <div class="dropdown-body">
+              <label class="checkbox" v-for="a in meta.accounts" :key="a.id">
+                <input type="checkbox" :value="a.id" v-model="filters.accounts" @change="onFilterChange" />
+                {{ a.name }}
+              </label>
+              <div class="muted small" v-if="!meta.accounts.length">暂无账号</div>
+            </div>
+          </details>
+        </div>
+
+        <div class="field">
+          <label>模型</label>
+          <select v-model="filters.model" @change="onFilterChange">
+            <option value="">全部</option>
+            <option v-for="m in meta.models" :key="m" :value="m">{{ m }}</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label>类别</label>
+          <select v-model="filters.category" @change="onFilterChange">
+            <option value="inference">推理</option>
+            <option value="all">全部</option>
+            <option value="api">API</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label>结果</label>
+          <select v-model="filters.outcome" @change="onFilterChange">
+            <option value="">全部</option>
+            <option value="succeeded">成功</option>
+            <option value="failed">失败</option>
+            <option value="rejected">拒绝</option>
+          </select>
+        </div>
+
+        <div class="field grow">
+          <label>搜索</label>
+          <input type="text" v-model="filters.q" placeholder="模型 / session / 错误 / 路径" @keyup.enter="onFilterChange" />
+        </div>
+
+        <button class="btn primary" @click="onFilterChange">查询</button>
+      </div>
+    </section>
+
+    <nav class="tabs">
+      <button :class="{ active: activeTab === 'dashboard' }" @click="switchTab('dashboard')">仪表盘</button>
+      <button :class="{ active: activeTab === 'logs' }" @click="switchTab('logs')">请求明细</button>
+      <button :class="{ active: activeTab === 'status' }" @click="switchTab('status')">额度状态</button>
+      <button :class="{ active: activeTab === 'accounts' }" @click="switchTab('accounts')">账号与 Key</button>
+      <button :class="{ active: activeTab === 'settings' }" @click="switchTab('settings')">设置</button>
+    </nav>
+
+    <main class="content">
+      <!-- 仪表盘 -->
+      <section v-show="activeTab === 'dashboard'">
+        <div class="range-hint">
+          <span class="muted small">图表范围</span>
+          <b>{{ rangeLabel }}</b>
+          <span class="muted small">在顶部「时间」里切换，表格与导出会一起生效</span>
+        </div>
+
+        <div class="cards">
+          <div class="card">
+            <div class="card-label">总成本</div>
+            <div class="card-value">{{ fmtUsd(summary.cost) }}</div>
+            <div class="card-sub">{{ fmtInt(summary.requests) }} 次请求</div>
+          </div>
+          <div class="card">
+            <div class="card-label">成功率</div>
+            <div class="card-value">{{ pct(summary.successRate) }}</div>
+            <div class="card-sub">失败 {{ fmtInt(summary.failed) }} 次</div>
+          </div>
+          <div class="card">
+            <div class="card-label">Token 总量</div>
+            <div class="card-value">{{ fmtInt(summary.inputTokens + summary.outputTokens) }}</div>
+            <div class="card-sub">输入 {{ fmtInt(summary.inputTokens) }} / 输出 {{ fmtInt(summary.outputTokens) }}</div>
+          </div>
+          <div class="card">
+            <div class="card-label">缓存命中率</div>
+            <div class="card-value">{{ pct(summary.cacheHitRate) }}</div>
+            <div class="card-sub">缓存读 {{ fmtInt(summary.cacheReadTokens) }}</div>
+          </div>
+          <div class="card">
+            <div class="card-label">平均 TTFT</div>
+            <div class="card-value">{{ fmtMs(summary.avgTtftMs) }}</div>
+            <div class="card-sub">平均耗时 {{ fmtMs(summary.avgDurationMs) }}</div>
+          </div>
+          <div class="card">
+            <div class="card-label">P95 耗时</div>
+            <div class="card-value">{{ fmtMs(summary.p95DurationMs) }}</div>
+            <div class="card-sub">推理 token {{ fmtInt(summary.reasoningTokens) }}</div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head">
+              <h3>成本趋势</h3>
+              <select v-model="tsGroupBy" @change="loadDashboard">
+                <option value="account">按账号</option>
+                <option value="model">按模型</option>
+                <option value="none">合计</option>
+              </select>
+            </div>
+            <div class="chart" id="chart-cost"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>账号用量占比</h3></div>
+            <div class="chart" id="chart-account"></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head"><h3>模型成本排行</h3></div>
+            <div class="chart" id="chart-model"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>失败分布</h3></div>
+            <table class="table compact">
+              <thead><tr><th>状态</th><th>次数</th><th>成本</th></tr></thead>
+              <tbody>
+                <tr v-for="row in statusBreakdown" :key="row.key">
+                  <td>{{ row.label }}</td>
+                  <td>{{ fmtInt(row.requests) }}</td>
+                  <td>{{ fmtUsd(row.cost) }}</td>
+                </tr>
+                <tr v-if="!statusBreakdown.length"><td colspan="3" class="muted">暂无失败记录</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 请求明细 -->
+      <section v-show="activeTab === 'logs'">
+        <div class="panel">
+          <div class="panel-head">
+            <h3>请求明细 <span class="muted small">共 {{ fmtInt(logs.total) }} 条</span></h3>
+            <div class="row">
+              <select v-model.number="logs.pageSize" @change="loadLogs(1)">
+                <option :value="50">50 / 页</option>
+                <option :value="100">100 / 页</option>
+                <option :value="200">200 / 页</option>
+              </select>
+              <a class="btn" :href="exportUrl">导出 CSV</a>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th class="sortable" @click="sortLogs('started_at')">时间</th>
+                  <th>账号</th>
+                  <th>模型</th>
+                  <th>类别</th>
+                  <th>结果</th>
+                  <th>状态</th>
+                  <th class="sortable" @click="sortLogs('duration_ms')">耗时</th>
+                  <th class="sortable" @click="sortLogs('ttft_ms')">TTFT</th>
+                  <th class="num">输入</th>
+                  <th class="num">输出</th>
+                  <th class="num">推理</th>
+                  <th class="num">缓存读</th>
+                  <th class="sortable num" @click="sortLogs('cost')">成本</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in logs.items" :key="row.id" @click="openDetail(row.id)" :class="{ failed: row.outcome !== 'succeeded' }">
+                  <td class="nowrap">{{ fmtTime(row.started_at) }}</td>
+                  <td>{{ row.account_label || row.account_name || row.service_account_id || '-' }}</td>
+                  <td>{{ row.model || '-' }}</td>
+                  <td>{{ row.category }}</td>
+                  <td><span class="tag" :class="'tag-' + row.outcome">{{ outcomeText(row.outcome) }}</span></td>
+                  <td>{{ row.status_code ?? '-' }}</td>
+                  <td>{{ fmtMs(row.duration_ms) }}</td>
+                  <td>{{ fmtMs(row.ttft_ms) }}</td>
+                  <td class="num">{{ fmtInt(row.input_tokens) }}</td>
+                  <td class="num">{{ fmtInt(row.output_tokens) }}</td>
+                  <td class="num">{{ fmtInt(row.reasoning_tokens) }}</td>
+                  <td class="num">{{ fmtInt(row.cache_read_tokens) }}</td>
+                  <td class="num">{{ fmtUsd(row.cost) }}</td>
+                </tr>
+                <tr v-if="!logs.items.length"><td colspan="13" class="muted center">没有数据</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="pager">
+            <button class="btn small" :disabled="logs.page <= 1" @click="loadLogs(logs.page - 1)">上一页</button>
+            <span class="muted">第 {{ logs.page }} / {{ logs.pageCount }} 页</span>
+            <button class="btn small" :disabled="logs.page >= logs.pageCount" @click="loadLogs(logs.page + 1)">下一页</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 额度状态 -->
+      <section v-show="activeTab === 'status'">
+        <div class="banner warn" v-if="status.snapshot && status.snapshot.cancelAtPeriodEnd">
+          <div>
+            <b>订阅不会自动续费</b>：原因 {{ status.snapshot.renewalStopReason || '-' }}，
+            访问将于 {{ fmtTime(status.snapshot.access.endsAt) }} 结束。
+            <template v-if="status.snapshot.resumability === 'needs-payment-method'">需要重新绑定支付方式才能恢复。</template>
+          </div>
+        </div>
+
+        <div class="panel" v-if="status.snapshot">
+          <div class="panel-head">
+            <h3>额度（{{ status.snapshot.product }}）</h3>
+            <span class="muted small">采集于 {{ fmtTime(status.snapshot.capturedAt) }}</span>
+          </div>
+          <div class="meters">
+            <div v-for="m in statusMeters" :key="m.key" class="meter">
+              <div class="meter-head">
+                <b>{{ m.label }}</b>
+                <span>{{ fmtUsd(m.usedUsd) }} / {{ fmtUsd(m.limitUsd) }}</span>
+              </div>
+              <div class="progress"><div class="bar" :style="{ width: m.pct + '%' }" :class="{ hot: m.pct > 80 }"></div></div>
+              <div class="muted small">
+                已用 {{ pct(m.pct / 100) }} · 重置 {{ fmtTime(m.resetsAt) }} · 剩余 {{ fmtUsd(m.limitUsd - m.usedUsd) }}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>额度消耗趋势</h3></div>
+          <div class="chart" id="chart-status"></div>
+        </div>
+
+        <div class="muted" v-if="!status.snapshot">还没有额度快照，稍等第一次同步。</div>
+      </section>
+
+      <!-- 账号 -->
+      <section v-show="activeTab === 'accounts'">
+        <div class="panel">
+          <div class="panel-head">
+            <h3>账号与 Key</h3>
+            <button class="btn small" @click="loadAccounts">刷新</button>
+          </div>
+          <div class="account" v-for="a in accountsData.accounts" :key="a.id">
+            <div class="account-head">
+              <div>
+                <b>{{ a.name }}</b>
+                <span class="muted small">{{ a.id }}</span>
+              </div>
+              <div class="muted small">
+                近 7 天：{{ fmtInt(a.usage7d.requests) }} 次 · {{ fmtUsd(a.usage7d.cost) }}
+              </div>
+            </div>
+            <table class="table compact">
+              <thead><tr><th>Key</th><th>权限</th><th>状态</th><th>最后使用</th><th>提示</th></tr></thead>
+              <tbody>
+                <tr v-for="k in a.keys" :key="k.id">
+                  <td>{{ k.name || k.id }}</td>
+                  <td>{{ k.permissions }}</td>
+                  <td>{{ k.status }}</td>
+                  <td>{{ fmtTime(k.last_used_at) }}</td>
+                  <td class="muted">{{ k.token_hint }}</td>
+                </tr>
+                <tr v-if="!a.keys.length"><td colspan="5" class="muted">没有 Key</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="muted" v-if="!accountsData.accounts.length">暂无账号数据</div>
+        </div>
+      </section>
+
+      <!-- 设置 -->
+      <section v-show="activeTab === 'settings'">
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head"><h3>同步状态</h3><button class="btn small" @click="loadSettings">刷新</button></div>
+            <table class="table compact">
+              <tbody>
+                <tr><td>认证状态</td><td><span class="tag" :class="health.authStatus === 'ok' ? 'tag-succeeded' : 'tag-failed'">{{ health.authStatus }}</span></td></tr>
+                <tr><td>Cookie 文件</td><td>{{ authStatus.cookie && authStatus.cookie.exists ? '已配置' : '未配置' }}</td></tr>
+                <tr><td>数据覆盖至</td><td>{{ fmtTime(health.logsCoveredUntil) }}</td></tr>
+                <tr><td>数据延迟</td><td>{{ health.gapMinutes == null ? '-' : health.gapMinutes + ' 分钟' }}</td></tr>
+                <tr><td>日志总数</td><td>{{ fmtInt(health.totalLogs) }}</td></tr>
+                <tr><td>轮询间隔</td><td>{{ Math.round((health.scheduler?.logIntervalMs || 0) / 60000) }} 分钟</td></tr>
+                <tr><td>最后错误</td><td class="muted">{{ health.lastError || '-' }}</td></tr>
+              </tbody>
+            </table>
+            <div class="row" style="margin-top:12px">
+              <button class="btn primary" @click="manualSync">立即同步</button>
+              <button class="btn" @click="manualBackfill">立即回填缺口</button>
+            </div>
+            <div class="notice" v-if="settingsMessage">{{ settingsMessage }}</div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><h3>更新 Cookie</h3></div>
+            <p class="muted small">
+              把浏览器里复制的 <b>完整 curl 命令</b>（或包含 <code>Cookie</code> 的请求头整段）直接粘进来即可，程序会自动提取 Cookie；也支持只粘贴 Cookie 字符串。
+              获取方式：F12 → Network → 任选一个 <code>/console/api/...</code> 请求 → 右键 <b>Copy as cURL</b>。
+            </p>
+            <textarea v-model="cookieInput" rows="7" placeholder="curl --url 'https://opencode.ai/console/api/...' -H 'cookie: __Host-console_session=...; ...'"></textarea>
+            <div class="row" style="margin-top:10px">
+              <button class="btn" @click="parseCookie" :disabled="parsingCookie">解析预览</button>
+              <button class="btn primary" @click="saveCookie" :disabled="savingCookie">校验并保存</button>
+            </div>
+            <div class="notice" v-if="cookiePreview">
+              <div>已识别（来源：{{ cookiePreview.source }}）</div>
+              <div class="mono small" style="margin-top:4px">{{ cookiePreview.preview }}</div>
+              <div class="mono small" v-if="cookiePreview.pairs && cookiePreview.pairs.length">字段：{{ cookiePreview.pairs.map(p => p.name).join('、') }}</div>
+            </div>
+            <div class="notice error" v-if="cookieError">{{ cookieError }}</div>
+            <div class="notice" v-if="cookieOk">{{ cookieOk }}</div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>回填进度</h3></div>
+          <template v-if="backfill.active">
+            <div class="progress large">
+              <div class="bar" :style="{ width: backfillPct + '%' }"></div>
+            </div>
+            <div class="muted small" style="margin-top:8px">
+              状态 {{ backfill.active.status }} · {{ fmtTime(backfill.active.gap_from) }} → {{ fmtTime(backfill.active.gap_to) }}
+              · 已处理 {{ fmtInt(backfill.active.pages_done) }} 页 / {{ fmtInt(backfill.active.records_done) }} 条
+              · 当前进度 {{ fmtTime(backfill.active.cursor_from) }}
+            </div>
+          </template>
+          <div class="muted" v-else>当前没有进行中的回填任务。</div>
+
+          <h4 style="margin-top:18px">最近任务</h4>
+          <table class="table compact">
+            <thead><tr><th>#</th><th>状态</th><th>原因</th><th>区间</th><th>页</th><th>条</th></tr></thead>
+            <tbody>
+              <tr v-for="j in backfillHistory" :key="j.id">
+                <td>{{ j.id }}</td>
+                <td>{{ j.status }}</td>
+                <td>{{ j.reason }}</td>
+                <td class="nowrap">{{ fmtTime(j.gap_from) }} → {{ fmtTime(j.gap_to) }}</td>
+                <td>{{ fmtInt(j.pages_done) }}</td>
+                <td>{{ fmtInt(j.records_done) }}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <h4 style="margin-top:18px">不可恢复缺口</h4>
+          <table class="table compact" v-if="gaps.length">
+            <thead><tr><th>区间</th><th>原因</th></tr></thead>
+            <tbody>
+              <tr v-for="g in gaps" :key="g.id">
+                <td class="nowrap">{{ fmtTime(g.gap_from) }} → {{ fmtTime(g.gap_to) }}</td>
+                <td>{{ g.reason }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="muted" v-else>没有不可恢复缺口。</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 详情抽屉 -->
+    <div class="drawer" v-if="detail.open">
+      <div class="drawer-head">
+        <b>请求详情</b>
+        <button class="btn small" @click="detail.open = false">关闭</button>
+      </div>
+      <div class="drawer-body" v-if="detail.data">
+        <table class="table compact">
+          <tbody>
+            <tr><td>ID</td><td class="mono">{{ detail.data.id }}</td></tr>
+            <tr><td>时间</td><td>{{ fmtTime(detail.data.started_at) }}</td></tr>
+            <tr><td>账号</td><td>{{ detail.data.accountName || detail.data.service_account_id }}</td></tr>
+            <tr><td>模型</td><td>{{ detail.data.model }}</td></tr>
+            <tr><td>结果</td><td>{{ detail.data.outcome }} / {{ detail.data.status_code }}</td></tr>
+            <tr><td>耗时</td><td>{{ fmtMs(detail.data.duration_ms) }}（TTFT {{ fmtMs(detail.data.ttft_ms) }}）</td></tr>
+            <tr><td>Token</td><td>输入 {{ fmtInt(detail.data.input_tokens) }} · 输出 {{ fmtInt(detail.data.output_tokens) }} · 推理 {{ fmtInt(detail.data.reasoning_tokens) }} · 缓存读 {{ fmtInt(detail.data.cache_read_tokens) }}</td></tr>
+            <tr><td>成本</td><td>{{ fmtUsd(detail.data.cost) }}</td></tr>
+            <tr><td>Session</td><td class="mono">{{ detail.data.session_id }}</td></tr>
+            <tr v-if="detail.data.error_code"><td>错误</td><td>{{ detail.data.error_code }} {{ detail.data.error_message }}</td></tr>
+          </tbody>
+        </table>
+        <h4>attempts</h4>
+        <pre>{{ pretty(detail.data.parsed && detail.data.parsed.attempts_json) }}</pre>
+        <h4>原始记录</h4>
+        <pre>{{ pretty(detail.data.parsed && detail.data.parsed.raw_json) }}</pre>
+      </div>
+      <div class="drawer-body muted" v-else>加载中...</div>
+    </div>
+  </div>
+
+  <script src="/vendor/vue.global.prod.js"></script>
+  <script src="/vendor/echarts.min.js"></script>
+  <script src="/app.js?v=6"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+node_modules/
+.env
+data/*.db
+data/*.db-*
+data/secrets/
+web/vendor/
+*.log
+!.env.example

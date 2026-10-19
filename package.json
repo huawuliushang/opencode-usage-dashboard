@@ -1,0 +1,22 @@
+{
+  "name": "opencode-usage",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenCode Console 用量同步、统计与筛选面板",
+  "scripts": {
+    "postinstall": "node scripts/copy-vendor.mjs",
+    "vendor": "node scripts/copy-vendor.mjs",
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/server.js",
+    "sync": "node --disable-warning=ExperimentalWarning src/scripts/sync-once.js",
+    "auth:set": "node --disable-warning=ExperimentalWarning src/scripts/auth-set.js"
+  },
+  "dependencies": {
+    "fastify": "^5.2.0"
+  },
+  "devDependencies": {
+    "echarts": "^5.5.1",
+    "vue": "^3.5.13"
+  }
+}
