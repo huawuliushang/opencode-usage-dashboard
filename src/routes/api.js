@@ -25,7 +25,7 @@ function toArray(value) {
   return Array.isArray(value) ? value.filter(Boolean) : [value];
 }
 
-function buildFilter(query, { defaultCategory = 'inference' } = {}) {
+function buildFilter(query, { defaultCategory = 'inference', defaultOutcome = 'succeeded' } = {}) {
   const now = Date.now();
   const fromRaw = Number(query.from);
   const toRaw = Number(query.to);
@@ -53,9 +53,11 @@ function buildFilter(query, { defaultCategory = 'inference' } = {}) {
     params.push(...models);
   }
 
-  if (query.outcome) {
+  const outcome =
+    query.outcome === undefined || query.outcome === '' ? defaultOutcome : query.outcome;
+  if (outcome && outcome !== 'all') {
     where.push('l.outcome = ?');
-    params.push(query.outcome);
+    params.push(outcome);
   }
   if (query.app) {
     where.push('l.app = ?');
@@ -192,7 +194,23 @@ export async function registerApi(app) {
     const requests = Number(row?.requests || 0);
     const succeeded = Number(row?.succeeded || 0);
     const inputTokens = Number(row?.inputTokens || 0);
+    const outputTokens = Number(row?.outputTokens || 0);
+    const reasoningTokens = Number(row?.reasoningTokens || 0);
     const cacheReadTokens = Number(row?.cacheReadTokens || 0);
+    const cacheWriteTokens = Number(row?.cacheWriteTokens || 0);
+
+    // 成功率按「全部结果」统计，不受默认的“仅成功”口径影响，方便继续观察失败。
+    const overallFilter = buildFilter({ ...req.query, outcome: 'all' });
+    const overall = get(
+      `SELECT
+         COUNT(*) AS requests,
+         SUM(CASE WHEN l.outcome = 'succeeded' THEN 1 ELSE 0 END) AS succeeded,
+         SUM(CASE WHEN l.outcome = 'succeeded' THEN 0 ELSE 1 END) AS failed
+       FROM request_logs l WHERE ${overallFilter.where}`,
+      ...overallFilter.params,
+    );
+    const overallRequests = Number(overall?.requests || 0);
+    const overallSucceeded = Number(overall?.succeeded || 0);
 
     return {
       from,
@@ -201,12 +219,18 @@ export async function registerApi(app) {
       succeeded,
       failed: Number(row?.failed || 0),
       successRate: requests ? succeeded / requests : 0,
+      overallRequests,
+      overallSucceeded,
+      overallFailed: Number(overall?.failed || 0),
+      overallSuccessRate: overallRequests ? overallSucceeded / overallRequests : 0,
       cost: Number(row?.cost || 0),
       inputTokens,
-      outputTokens: Number(row?.outputTokens || 0),
-      reasoningTokens: Number(row?.reasoningTokens || 0),
+      outputTokens,
+      reasoningTokens,
       cacheReadTokens,
-      cacheWriteTokens: Number(row?.cacheWriteTokens || 0),
+      cacheWriteTokens,
+      // 与 OpenCode Console 服务账号页一致：输入 + 输出 + 推理 + 缓存读 + 缓存写
+      totalTokens: inputTokens + outputTokens + reasoningTokens + cacheReadTokens + cacheWriteTokens,
       cacheHitRate: inputTokens + cacheReadTokens > 0 ? cacheReadTokens / (inputTokens + cacheReadTokens) : 0,
       avgDurationMs: row?.avgDurationMs ?? null,
       p95DurationMs,
@@ -226,7 +250,9 @@ export async function registerApi(app) {
       `SELECT ${bucketExpr(bucket)} AS bucket, ${keyExpr} AS key,
               COUNT(*) AS requests,
               SUM(COALESCE(l.cost, 0)) AS cost,
-              SUM(COALESCE(l.input_tokens, 0) + COALESCE(l.output_tokens, 0)) AS tokens
+              SUM(COALESCE(l.input_tokens, 0) + COALESCE(l.output_tokens, 0)
+                  + COALESCE(l.reasoning_tokens, 0) + COALESCE(l.cache_read_tokens, 0)
+                  + COALESCE(l.cache_write_tokens, 0)) AS tokens
        FROM request_logs l
        WHERE ${where}
        GROUP BY bucket, key
@@ -284,7 +310,9 @@ export async function registerApi(app) {
               SUM(COALESCE(l.cost, 0)) AS cost,
               SUM(COALESCE(l.input_tokens, 0)) AS inputTokens,
               SUM(COALESCE(l.output_tokens, 0)) AS outputTokens,
-              SUM(COALESCE(l.cache_read_tokens, 0)) AS cacheReadTokens
+              SUM(COALESCE(l.reasoning_tokens, 0)) AS reasoningTokens,
+              SUM(COALESCE(l.cache_read_tokens, 0)) AS cacheReadTokens,
+              SUM(COALESCE(l.cache_write_tokens, 0)) AS cacheWriteTokens
        FROM request_logs l
        WHERE ${where}
        GROUP BY key
@@ -303,7 +331,15 @@ export async function registerApi(app) {
       cost: Number(row.cost || 0),
       inputTokens: Number(row.inputTokens || 0),
       outputTokens: Number(row.outputTokens || 0),
+      reasoningTokens: Number(row.reasoningTokens || 0),
       cacheReadTokens: Number(row.cacheReadTokens || 0),
+      cacheWriteTokens: Number(row.cacheWriteTokens || 0),
+      totalTokens:
+        Number(row.inputTokens || 0) +
+        Number(row.outputTokens || 0) +
+        Number(row.reasoningTokens || 0) +
+        Number(row.cacheReadTokens || 0) +
+        Number(row.cacheWriteTokens || 0),
     }));
     return { by, items };
   });
@@ -373,9 +409,12 @@ export async function registerApi(app) {
               SUM(CASE WHEN outcome = 'succeeded' THEN 1 ELSE 0 END) AS succeeded,
               SUM(COALESCE(cost, 0)) AS cost,
               SUM(COALESCE(input_tokens, 0)) AS inputTokens,
-              SUM(COALESCE(output_tokens, 0)) AS outputTokens
+              SUM(COALESCE(output_tokens, 0)) AS outputTokens,
+              SUM(COALESCE(reasoning_tokens, 0)) AS reasoningTokens,
+              SUM(COALESCE(cache_read_tokens, 0)) AS cacheReadTokens,
+              SUM(COALESCE(cache_write_tokens, 0)) AS cacheWriteTokens
        FROM request_logs
-       WHERE category = 'inference' AND started_at >= ?
+       WHERE category = 'inference' AND outcome = 'succeeded' AND started_at >= ?
        GROUP BY service_account_id`,
       since,
     );
@@ -393,7 +432,27 @@ export async function registerApi(app) {
               const { raw_json: _keyRaw, ...keyRest } = k;
               return { ...keyRest, name: maskName(k.name) };
             }),
-          usage7d: usageMap.get(account.id) || { requests: 0, succeeded: 0, cost: 0, inputTokens: 0, outputTokens: 0 },
+          usage7d: (() => {
+            const u = usageMap.get(account.id) || {
+              requests: 0,
+              succeeded: 0,
+              cost: 0,
+              inputTokens: 0,
+              outputTokens: 0,
+              reasoningTokens: 0,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+            };
+            return {
+              ...u,
+              totalTokens:
+                Number(u.inputTokens || 0) +
+                Number(u.outputTokens || 0) +
+                Number(u.reasoningTokens || 0) +
+                Number(u.cacheReadTokens || 0) +
+                Number(u.cacheWriteTokens || 0),
+            };
+          })(),
         };
       }),
     };

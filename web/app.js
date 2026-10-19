@@ -19,6 +19,16 @@ function formatInt(v) {
   return n.toLocaleString('zh-CN');
 }
 
+function formatCompact(v) {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '-';
+  if (Math.abs(n) >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (Math.abs(n) >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (Math.abs(n) >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return String(Math.round(n));
+}
+
 function formatMs(v) {
   if (v === null || v === undefined || v === '') return '-';
   const n = Number(v);
@@ -32,7 +42,7 @@ const app = createApp({
     const state = reactive({
       meta: { accounts: [], models: [], dateRange: { totalLogs: 0 }, timezone: { offsetMinutes: DEFAULT_TZ_OFFSET } },
       health: { authStatus: 'unknown', logsCoveredUntil: null, gapMinutes: null, backfill: null, scheduler: {}, totalLogs: 0 },
-      filters: { preset: '24h', customFrom: '', customTo: '', specificDate: '', accounts: [], model: '', category: 'inference', outcome: '', q: '' },
+      filters: { preset: '24h', customFrom: '', customTo: '', specificDate: '', accounts: [], model: '', category: 'inference', outcome: 'succeeded', q: '' },
       activeTab: 'dashboard',
       autoRefresh: true,
       loading: false,
@@ -161,6 +171,7 @@ const app = createApp({
       p.set('category', state.filters.category || 'inference');
       if (state.filters.model) p.set('model', state.filters.model);
       if (state.filters.outcome) p.set('outcome', state.filters.outcome);
+      else p.set('outcome', 'all');
       if (state.filters.q) p.set('q', state.filters.q);
       for (const a of state.filters.accounts) p.append('account', a);
       for (const [k, v] of Object.entries(extra)) {
@@ -271,7 +282,7 @@ const app = createApp({
         api('/api/stats/timeseries', queryParams({ bucket, groupBy: state.tsGroupBy })),
         api('/api/stats/breakdown', queryParams({ by: 'model' })),
         api('/api/stats/breakdown', queryParams({ by: 'account' })),
-        api('/api/stats/breakdown', queryParams({ by: 'status' })),
+        api('/api/stats/breakdown', queryParams({ by: 'status', outcome: 'all' })),
       ]);
 
       state.summary = summary;
@@ -555,6 +566,7 @@ const app = createApp({
       ...toRefs(state),
       fmtUsd: formatUsd,
       fmtInt: formatInt,
+      fmtCompact: formatCompact,
       fmtMs: formatMs,
       fmtTime,
       pretty,

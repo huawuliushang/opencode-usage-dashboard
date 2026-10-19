@@ -20,6 +20,7 @@ npm start
 - **仪表盘**：总成本、成功率、Token、缓存命中、TTFT、P95 卡片；成本趋势（按账号/模型）、账号占比、模型排行、失败分布。
 - **图表时间范围**：仪表盘顶部有快捷筛选 `今天 / 昨天 / 最近 7 天 / 最近 30 天 / 指定日期`（指定日期可选具体某一天）。单天自动按小时聚合，7 天/30 天自动按天聚合。
 - **全局筛选**（顶部）：时间（今天、昨天、最近 24 小时、最近 7 天、最近 30 天、指定日期、自定义区间）、账号多选、模型、类别（推理/API/全部）、结果、关键词；筛选条件作用于仪表盘、请求明细、导出。
+- **统计口径**：默认只统计**成功**请求（与 Console 服务账号页一致），「结果」可切换成功/失败/拒绝/取消/全部；`Token 总量 = 输入 + 输出 + 推理 + 缓存读 + 缓存写`，因此缓存读会算进总量。
 - **请求明细**：服务端分页排序，点击行看 attempts 与原始 JSON，支持导出 CSV。
 - **额度状态**：5 小时/周/月额度进度、重置时间、续费警示、额度消耗曲线。
 - **账号与 Key**：账号、Key 状态与近 7 天用量。
@@ -114,7 +115,7 @@ Get-Content curl.txt -Raw | npm run auth:set
 | `POST /api/sync`、`POST /api/sync/backfill` | 手动同步 / 回填 |
 | `/api/export.csv` | 按当前筛选导出 CSV |
 
-筛选参数：`from`、`to`（epoch ms）、`account`（可重复）、`model`（可重复）、`category=inference|api|all`、`outcome`、`status`、`q`、`page`、`pageSize`、`sort`、`order`。
+筛选参数：`from`、`to`（epoch ms）、`account`（可重复）、`model`（可重复）、`category=inference|api|all`、`outcome=succeeded|failed|rejected|cancelled|all`（不传默认 `succeeded`）、`status`、`q`、`page`、`pageSize`、`sort`、`order`。
 
 ## 目录
 

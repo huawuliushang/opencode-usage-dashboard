@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OpenCode 用量面板</title>
-  <link rel="stylesheet" href="/styles.css?v=7" />
+  <link rel="stylesheet" href="/styles.css?v=8" />
 </head>
 <body>
   <div id="app" v-cloak>
@@ -114,6 +114,7 @@
             <option value="succeeded">成功</option>
             <option value="failed">失败</option>
             <option value="rejected">拒绝</option>
+            <option value="cancelled">取消</option>
           </select>
         </div>
 
@@ -151,18 +152,21 @@
           </div>
           <div class="card">
             <div class="card-label">成功率</div>
-            <div class="card-value">{{ pct(summary.successRate) }}</div>
-            <div class="card-sub">失败 {{ fmtInt(summary.failed) }} 次</div>
+            <div class="card-value">{{ pct(summary.overallSuccessRate ?? summary.successRate) }}</div>
+            <div class="card-sub">未成功 {{ fmtInt(summary.overallFailed ?? summary.failed) }} 次 · 全部结果</div>
           </div>
           <div class="card">
-            <div class="card-label">Token 总量</div>
-            <div class="card-value">{{ fmtInt(summary.inputTokens + summary.outputTokens) }}</div>
-            <div class="card-sub">输入 {{ fmtInt(summary.inputTokens) }} / 输出 {{ fmtInt(summary.outputTokens) }}</div>
+            <div class="card-label">Token 总量（含缓存）</div>
+            <div class="card-value">{{ fmtInt(summary.totalTokens) }}</div>
+            <div class="card-sub">
+              输入 {{ fmtCompact(summary.inputTokens + summary.cacheReadTokens) }}（缓存读 {{ fmtCompact(summary.cacheReadTokens) }}）
+              <br />输出 {{ fmtCompact(summary.outputTokens) }} · 推理 {{ fmtCompact(summary.reasoningTokens) }}
+            </div>
           </div>
           <div class="card">
             <div class="card-label">缓存命中率</div>
             <div class="card-value">{{ pct(summary.cacheHitRate) }}</div>
-            <div class="card-sub">缓存读 {{ fmtInt(summary.cacheReadTokens) }}</div>
+            <div class="card-sub">缓存读 {{ fmtCompact(summary.cacheReadTokens) }}</div>
           </div>
           <div class="card">
             <div class="card-label">平均 TTFT</div>
@@ -477,6 +481,6 @@
 
   <script src="/vendor/vue.global.prod.js"></script>
   <script src="/vendor/echarts.min.js"></script>
-  <script src="/app.js?v=7"></script>
+  <script src="/app.js?v=8"></script>
 </body>
 </html>
