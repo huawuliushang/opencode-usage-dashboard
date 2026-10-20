@@ -21,6 +21,19 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
+function etagFor(stat) {
+  return `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+}
+
+function etagMatches(header, etag) {
+  if (!header) return false;
+  const opaque = etag.replace(/^W\//, '');
+  return header.split(',').some((raw) => {
+    const tag = raw.trim();
+    return tag === '*' || tag.replace(/^W\//, '') === opaque;
+  });
+}
+
 const app = Fastify({
   logger: false,
   bodyLimit: 1024 * 1024,
@@ -67,9 +80,26 @@ function registerStatic() {
     }
 
     const ext = path.extname(filePath).toLowerCase();
+    const stat = fs.statSync(filePath);
+    const etag = etagFor(stat);
+    const lastModified = new Date(Math.floor(stat.mtimeMs / 1000) * 1000).toUTCString();
+
     reply.header('content-type', MIME[ext] || 'application/octet-stream');
-    const noCache = ['.html', '.js', '.css', '.mjs'].includes(ext);
-    reply.header('cache-control', noCache ? 'no-cache, no-store, must-revalidate' : 'public, max-age=86400');
+    reply.header('etag', etag);
+    reply.header('last-modified', lastModified);
+
+    const revalidate = ['.html', '.js', '.css', '.mjs'].includes(ext);
+    reply.header('cache-control', revalidate ? 'no-cache' : 'public, max-age=86400');
+
+    const ifNoneMatch = req.headers['if-none-match'];
+    const ifModifiedSince = req.headers['if-modified-since'];
+    let fresh = etagMatches(ifNoneMatch, etag);
+    if (!fresh && !ifNoneMatch && ifModifiedSince) {
+      const since = Date.parse(ifModifiedSince);
+      fresh = Number.isFinite(since) && Math.floor(stat.mtimeMs / 1000) * 1000 <= since;
+    }
+    if (fresh) return reply.code(304).send();
+
     return reply.send(fs.createReadStream(filePath));
   });
 }

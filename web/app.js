@@ -319,7 +319,6 @@ const app = createApp({
           type: 'line',
           smooth: true,
           showSymbol: false,
-          stack: state.tsGroupBy === 'none' ? undefined : 'total',
           areaStyle: state.tsGroupBy === 'none' ? { opacity: 0.12 } : undefined,
           data: s.cost,
         })),
