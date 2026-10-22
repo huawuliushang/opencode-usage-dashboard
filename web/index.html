@@ -193,8 +193,49 @@
             <div class="chart" id="chart-cost"></div>
           </div>
           <div class="panel">
-            <div class="panel-head"><h3>账号用量占比</h3></div>
-            <div class="chart" id="chart-account"></div>
+            <div class="panel-head">
+              <h3>账号用量占比</h3>
+              <span class="muted small">Token 含缓存</span>
+            </div>
+            <div class="donut-grid">
+              <div class="donut-item">
+                <div class="donut-title">金额（USD）</div>
+                <div class="share-body cost-body">
+                  <div class="chart" id="chart-account-cost"></div>
+                  <ul class="share-list">
+                    <li v-for="row in costShare" :key="row.key" class="share-row account-row">
+                      <span class="dot" :style="{ background: row.color }"></span>
+                      <span class="share-name" :title="row.name">{{ row.name }}</span>
+                      <span class="share-num">{{ fmtUsd(row.value) }}</span>
+                      <span class="share-pct">{{ pct(row.share) }}</span>
+                    </li>
+                    <li v-if="!costShare.length" class="share-empty">暂无费用</li>
+                  </ul>
+                </div>
+              </div>
+              <div class="donut-item">
+                <div class="donut-title">Token 量（内环账号 / 外环模型）</div>
+                <div class="share-body token-body">
+                  <div class="chart" id="chart-account-token"></div>
+                  <ul class="share-list">
+                    <li v-for="row in tokenShare" :key="row.key">
+                      <div class="share-row account-row">
+                        <span class="dot" :style="{ background: row.color }"></span>
+                        <span class="share-name" :title="row.name">{{ row.name }}</span>
+                        <span class="share-num">{{ fmtCompact(row.value) }}</span>
+                        <span class="share-pct">{{ pct(row.share) }}</span>
+                      </div>
+                      <div v-for="m in row.models" :key="m.name" class="share-row model-row">
+                        <span class="dot small" :style="{ background: m.color }"></span>
+                        <span class="share-name" :title="m.name">{{ m.name }}</span>
+                        <span class="share-pct">{{ pct(m.share) }}</span>
+                      </div>
+                    </li>
+                    <li v-if="!tokenShare.length" class="share-empty">暂无 Token</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 

@@ -556,8 +556,8 @@ GET /api/stats/timeseries
 
 ```
 GET /api/stats/breakdown
-  ?from=&to=&by=account|model|app|protocol|outcome|status
-→ [{ "key", "label", "requests", "cost", "tokens", "successRate" }]
+  ?from=&to=&by=account|account_model|model|app|protocol|outcome|status
+→ [{ "key", "label", "model?", "requests", "cost", "tokens", "successRate" }]
 ```
 
 ### 5.5 明细查询（服务端分页）
@@ -668,7 +668,7 @@ GET  /api/gaps                    # 不可恢复的数据缺口列表
 - 卡片：总成本、请求数、成功率、平均 TTFT、缓存命中率、Token 总量
 - 折线图：成本趋势（按天/小时，可按账号或模型分组对比，不堆叠）
 - 柱状图：Top 模型 / Top 账号成本排行
-- 环形图：账号用量占比
+- 环形图：账号用量占比（金额单环 + Token 嵌套双环，内环账号、外环模型）
 - 失败 Top：错误码 / 状态码分布
 - 小表格：最近 10 条请求
 

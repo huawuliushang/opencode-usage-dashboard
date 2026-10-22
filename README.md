@@ -17,7 +17,7 @@ npm start
 
 ## 页面功能
 
-- **仪表盘**：总成本、成功率、Token、缓存命中、TTFT、P95 卡片；成本趋势（按账号/模型）、账号占比、模型排行、失败分布。
+- **仪表盘**：总成本、成功率、Token、缓存命中、TTFT、P95 卡片；成本趋势（按账号/模型）、账号占比（金额 / Token 双环 + 分层明细）、模型排行、失败分布。
 - **图表时间范围**：仪表盘顶部有快捷筛选 `今天 / 昨天 / 最近 7 天 / 最近 30 天 / 指定日期`（指定日期可选具体某一天）。单天自动按小时聚合，7 天/30 天自动按天聚合。
 - **全局筛选**（顶部）：时间（今天、昨天、最近 24 小时、最近 7 天、最近 30 天、指定日期、自定义区间）、账号多选、模型、类别（推理/API/全部）、结果、关键词；筛选条件作用于仪表盘、请求明细、导出。
 - **统计口径**：默认只统计**成功**请求（与 Console 服务账号页一致），「结果」可切换成功/失败/拒绝/取消/全部；`Token 总量 = 输入 + 输出 + 推理 + 缓存读 + 缓存写`，因此缓存读会算进总量。
@@ -104,7 +104,7 @@ Get-Content curl.txt -Raw | npm run auth:set
 |---|---|
 | `/api/stats/summary` | 汇总（成本、请求数、成功率、Token、缓存命中、耗时） |
 | `/api/stats/timeseries` | 时间序列，`bucket=hour\|day`，`groupBy=account\|model\|none` |
-| `/api/stats/breakdown` | 分组排行，`by=account\|model\|app\|protocol\|outcome\|status` |
+| `/api/stats/breakdown` | 分组排行，`by=account\|account_model\|model\|app\|protocol\|outcome\|status` |
 | `/api/logs` | 明细，服务端分页与排序 |
 | `/api/logs/:id` | 单条详情（含 attempts / 原始 JSON） |
 | `/api/accounts` | 账号、Key、近 7 天用量 |

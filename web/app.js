@@ -37,6 +37,9 @@ function formatMs(v) {
   return `${(n / 1000).toFixed(2)} s`;
 }
 
+const ACCOUNT_COLORS = ['#3b5bdb', '#2b8a3e', '#b45309', '#7048e8', '#c92a2a', '#0b7285'];
+const MODEL_COLORS = ['#7c5cff', '#0ea5a4', '#ef6c8c', '#f59e0b', '#5b8def', '#84cc16', '#d946ef', '#64748b'];
+
 const app = createApp({
   setup() {
     const state = reactive({
@@ -50,6 +53,8 @@ const app = createApp({
       summary: {},
       tsGroupBy: 'account',
       statusBreakdown: [],
+      costShare: [],
+      tokenShare: [],
       logs: { items: [], total: 0, page: 1, pageSize: 50, pageCount: 1, sort: 'started_at', order: 'desc' },
       status: { snapshot: null },
       accountsData: { accounts: [] },
@@ -199,6 +204,10 @@ const app = createApp({
 
     function resizeCharts() {
       for (const c of Object.values(charts)) c.resize();
+      if (state.costShare.length || state.tokenShare.length) {
+        renderCostDonut(state.costShare);
+        renderTokenDonut(state.tokenShare);
+      }
     }
 
     const accountSummary = computed(() => {
@@ -281,11 +290,12 @@ const app = createApp({
       const { from, to } = range();
       const bucket = to - from <= 3 * 86_400_000 ? 'hour' : 'day';
 
-      const [summary, ts, byModel, byAccount, byStatus] = await Promise.all([
+      const [summary, ts, byModel, byAccount, byAccountModel, byStatus] = await Promise.all([
         api('/api/stats/summary', params),
         api('/api/stats/timeseries', queryParams({ bucket, groupBy: state.tsGroupBy })),
         api('/api/stats/breakdown', queryParams({ by: 'model' })),
         api('/api/stats/breakdown', queryParams({ by: 'account' })),
+        api('/api/stats/breakdown', queryParams({ by: 'account_model' })),
         api('/api/stats/breakdown', queryParams({ by: 'status', outcome: 'all' })),
       ]);
 
@@ -299,7 +309,7 @@ const app = createApp({
 
       await nextTick();
       renderCostChart(ts);
-      renderAccountChart(byAccount.items);
+      renderAccountCharts(byAccount.items, byAccountModel.items);
       renderModelChart(byModel.items);
       requestAnimationFrame(resizeCharts);
     }
@@ -325,20 +335,169 @@ const app = createApp({
       }, true);
     }
 
-    function renderAccountChart(items) {
-      const c = chart('chart-account');
+    const accountColorMap = new Map();
+    const modelColorMap = new Map();
+
+    function accountColorFor(key) {
+      if (!accountColorMap.has(key)) {
+        accountColorMap.set(key, ACCOUNT_COLORS[accountColorMap.size % ACCOUNT_COLORS.length]);
+      }
+      return accountColorMap.get(key);
+    }
+
+    function modelColorFor(name) {
+      if (!modelColorMap.has(name)) {
+        modelColorMap.set(name, MODEL_COLORS[modelColorMap.size % MODEL_COLORS.length]);
+      }
+      return modelColorMap.get(name);
+    }
+
+    function renderAccountCharts(items, modelItems) {
+      for (const account of [...state.meta.accounts].sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
+        accountColorFor(account.id);
+      }
+
+      const totalCost = items.reduce((sum, i) => sum + Math.max(0, i.cost), 0);
+      const costRows = items
+        .filter((i) => i.cost > 0)
+        .sort((a, b) => b.cost - a.cost)
+        .map((i) => ({
+          key: i.key,
+          name: i.label,
+          value: i.cost,
+          share: totalCost > 0 ? i.cost / totalCost : 0,
+          color: accountColorFor(i.key),
+        }));
+      state.costShare = costRows;
+      renderCostDonut(costRows);
+
+      const tokenRows = buildTokenHierarchy(modelItems);
+      state.tokenShare = tokenRows;
+      renderTokenDonut(tokenRows);
+    }
+
+    function ringRadius() {
+      const costEl = document.getElementById('chart-account-cost');
+      const tokenEl = document.getElementById('chart-account-token');
+      if (!costEl || !tokenEl) return 60;
+      const size = Math.min(costEl.clientWidth, costEl.clientHeight, tokenEl.clientWidth, tokenEl.clientHeight);
+      return Math.max(24, size / 2);
+    }
+
+    function buildTokenHierarchy(items) {
+      const accounts = new Map();
+      for (const item of items) {
+        if (!(item.totalTokens > 0)) continue;
+        let account = accounts.get(item.key);
+        if (!account) {
+          account = {
+            key: item.key,
+            name: item.label,
+            value: 0,
+            color: accountColorFor(item.key),
+            models: new Map(),
+          };
+          accounts.set(item.key, account);
+        }
+        account.value += item.totalTokens;
+        const modelName = item.model || '(unknown)';
+        const model = account.models.get(modelName) || { name: modelName, value: 0 };
+        model.value += item.totalTokens;
+        account.models.set(modelName, model);
+      }
+
+      const rows = [...accounts.values()].sort((a, b) => b.value - a.value);
+      const total = rows.reduce((sum, a) => sum + a.value, 0);
+      for (const account of rows) {
+        account.share = total > 0 ? account.value / total : 0;
+        for (const model of account.models.values()) {
+          model.color = modelColorFor(model.name);
+          model.share = total > 0 ? model.value / total : 0;
+        }
+        account.models = [...account.models.values()].sort((a, b) => b.value - a.value);
+      }
+      return rows;
+    }
+
+    function renderCostDonut(rows) {
+      const c = chart('chart-account-cost');
       if (!c) return;
+      const r = ringRadius();
       c.setOption({
         animation: false,
         tooltip: { trigger: 'item', formatter: (p) => `${p.name}<br/>${formatUsd(p.value)} (${p.percent}%)` },
-        legend: { bottom: 0, type: 'scroll' },
         series: [{
           type: 'pie',
-          radius: ['42%', '68%'],
-          center: ['50%', '44%'],
-          label: { formatter: '{b}\n{d}%', fontSize: 11 },
-          data: items.filter((i) => i.cost > 0).map((i) => ({ name: i.label, value: Number(i.cost.toFixed(6)) })),
+          radius: [r * 0.42, r * 0.9],
+          center: ['50%', '50%'],
+          avoidLabelOverlap: true,
+          minAngle: 2,
+          label: { show: false },
+          labelLine: { show: false },
+          itemStyle: { borderColor: '#fff', borderWidth: 2, borderRadius: 4 },
+          data: rows.map((r) => ({
+            name: r.name,
+            value: Number(r.value.toFixed(6)),
+            itemStyle: { color: r.color },
+          })),
         }],
+      }, true);
+    }
+
+    function renderTokenDonut(accounts) {
+      const c = chart('chart-account-token');
+      if (!c) return;
+      const total = accounts.reduce((sum, a) => sum + a.value, 0) || 1;
+      const r = ringRadius();
+      const modelData = accounts.flatMap((account) =>
+        account.models.map((model) => ({
+          name: model.name,
+          value: model.value,
+          account: account.name,
+          accountValue: account.value,
+          itemStyle: { color: model.color },
+        })),
+      );
+      c.setOption({
+        animation: false,
+        tooltip: {
+          trigger: 'item',
+          formatter: (p) => {
+            const share = ((p.value / total) * 100).toFixed(1);
+            if (p.seriesName === '模型') {
+              const within = p.data.accountValue
+                ? ((p.value / p.data.accountValue) * 100).toFixed(1)
+                : '0.0';
+              return `${p.data.account} / ${p.name}<br/>${formatInt(p.value)} Token（占账号 ${within}%，占总 ${share}%）`;
+            }
+            return `${p.name}<br/>${formatInt(p.value)} Token（占总 ${share}%）`;
+          },
+        },
+        series: [
+          {
+            name: '账号',
+            type: 'pie',
+            radius: [r * 0.42, r * 0.62],
+            center: ['50%', '50%'],
+            label: { show: false },
+            itemStyle: { borderColor: '#fff', borderWidth: 2, borderRadius: 4 },
+            data: accounts.map((account) => ({
+              name: account.name,
+              value: account.value,
+              itemStyle: { color: account.color },
+            })),
+          },
+          {
+            name: '模型',
+            type: 'pie',
+            radius: [r * 0.65, r * 0.9],
+            center: ['50%', '50%'],
+            label: { show: false },
+            labelLine: { show: false },
+            itemStyle: { borderColor: '#fff', borderWidth: 2, borderRadius: 4 },
+            data: modelData,
+          },
+        ],
       }, true);
     }
 
@@ -572,6 +731,12 @@ const app = createApp({
 
       window.addEventListener('resize', () => {
         for (const c of Object.values(charts)) c.resize();
+      });
+
+      document.addEventListener('click', (e) => {
+        for (const el of document.querySelectorAll('.dropdown[open]')) {
+          if (!el.contains(e.target)) el.removeAttribute('open');
+        }
       });
     });
 

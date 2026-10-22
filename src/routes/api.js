@@ -291,6 +291,7 @@ export async function registerApi(app) {
 
   app.get('/api/stats/breakdown', async (req) => {
     const by = req.query.by || 'account';
+    const byAccountModel = by === 'account_model';
     const keyExprMap = {
       account: 'l.service_account_id',
       model: 'l.model',
@@ -299,12 +300,14 @@ export async function registerApi(app) {
       outcome: 'l.outcome',
       status: 'CAST(l.status_code AS TEXT)',
     };
-    const keyExpr = keyExprMap[by];
+    const keyExpr = byAccountModel ? keyExprMap.account : keyExprMap[by];
     if (!keyExpr) return { by, items: [] };
 
+    const groupExpr = byAccountModel ? `${keyExpr}, l.model` : keyExpr;
+    const modelSelect = byAccountModel ? ', l.model AS model' : '';
     const { where, params } = buildFilter(req.query, { defaultCategory: by === 'status' ? 'all' : 'inference' });
     const rows = all(
-      `SELECT ${keyExpr} AS key,
+      `SELECT ${keyExpr} AS key${modelSelect},
               COUNT(*) AS requests,
               SUM(CASE WHEN l.outcome = 'succeeded' THEN 1 ELSE 0 END) AS succeeded,
               SUM(COALESCE(l.cost, 0)) AS cost,
@@ -315,16 +318,17 @@ export async function registerApi(app) {
               SUM(COALESCE(l.cache_write_tokens, 0)) AS cacheWriteTokens
        FROM request_logs l
        WHERE ${where}
-       GROUP BY key
+       GROUP BY ${groupExpr}
        ORDER BY cost DESC, requests DESC
        LIMIT 200`,
       ...params,
     );
 
-    const labels = by === 'account' ? accountMap() : null;
+    const labels = by === 'account' || byAccountModel ? accountMap() : null;
     const items = rows.map((row) => ({
       key: row.key ?? '(unknown)',
-      label: by === 'account' ? labelFor(row.key, labels) : row.key || '(unknown)',
+      label: labels ? labelFor(row.key, labels) : row.key || '(unknown)',
+      ...(byAccountModel ? { model: row.model || '(unknown)' } : {}),
       requests: Number(row.requests || 0),
       succeeded: Number(row.succeeded || 0),
       successRate: row.requests ? Number(row.succeeded || 0) / Number(row.requests) : 0,

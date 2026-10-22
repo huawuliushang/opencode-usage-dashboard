@@ -131,6 +131,34 @@ textarea { width: 100%; resize: vertical; }
 .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; }
 .chart { height: 320px; width: 100%; }
 
+.donut-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 16px; }
+.donut-item { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.donut-item + .donut-item { border-left: 1px solid var(--border); padding-left: 18px; }
+.donut-title { flex: none; color: var(--muted); font-size: 11px; padding-left: 2px; }
+.share-body { flex: 1; min-height: 0; display: grid; gap: 6px; }
+.cost-body { grid-template-columns: minmax(0, 1fr) auto; }
+.token-body { grid-template-columns: minmax(0, 42%) minmax(0, 1fr); }
+.cost-body .share-row { gap: 8px; }
+.cost-body .share-name { flex: none; max-width: 120px; }
+.share-list { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; margin: 0; padding: 0 2px 0 0; list-style: none; scrollbar-width: thin; }
+.share-list > li { flex: none; }
+.share-list > li:first-child { margin-top: auto; }
+.share-list > li:last-child { margin-bottom: auto; }
+.share-row { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 1px 0; font-size: 11px; line-height: 1.5; }
+.share-row.account-row { color: var(--text); font-weight: 600; }
+.share-row.model-row { padding-left: 13px; color: var(--muted); font-size: 10px; font-weight: 400; }
+.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.dot.small { width: 5px; height: 5px; }
+.share-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-num { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.share-pct { flex: none; width: 38px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.share-row.account-row .share-pct { color: var(--text); }
+.share-empty { padding: 4px 0; color: var(--muted); font-size: 11px; }
+@media (max-width: 640px) {
+  .donut-grid { grid-template-columns: 1fr; gap: 12px; }
+  .donut-item + .donut-item { border-left: none; padding-left: 0; }
+}
+
 /* 表格 */
 .table-wrap { overflow-x: auto; }
 .table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -231,6 +259,7 @@ body.is-dashboard .grid-2 {
   margin-top: 0;
   grid-template-rows: minmax(0, 1fr);
 }
+body.is-dashboard .cards + .grid-2 { flex: 1.3; }
 body.is-dashboard .panel {
   margin-top: 0;
   padding: 10px 12px;
