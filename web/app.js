@@ -45,7 +45,7 @@ const app = createApp({
     const state = reactive({
       meta: { accounts: [], models: [], dateRange: { totalLogs: 0 }, timezone: { offsetMinutes: DEFAULT_TZ_OFFSET } },
       health: { authStatus: 'unknown', logsCoveredUntil: null, gapMinutes: null, backfill: null, scheduler: {}, totalLogs: 0 },
-      filters: { preset: '24h', customFrom: '', customTo: '', specificDate: '', accounts: [], model: '', category: 'inference', outcome: 'succeeded', q: '' },
+      filters: { preset: 'today', customFrom: '', customTo: '', specificDate: '', accounts: [], model: '', category: 'inference', outcome: 'succeeded', q: '' },
       activeTab: 'dashboard',
       autoRefresh: true,
       loading: false,
