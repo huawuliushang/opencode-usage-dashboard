@@ -41,6 +41,42 @@ const ACCOUNT_COLORS = ['#3B5BDB', '#2B8A3E', '#B45309', '#7048E8', '#C92A2A', '
 const MODEL_COLORS = ['#7C5CFF', '#0EA5A4', '#EF6C8C', '#F59E0B', '#5B8DEF', '#84CC16', '#D946EF', '#64748B'];
 const DEFAULT_PRIMARY = '#3B6EF6';
 const COLOR_STORAGE_KEY = 'opencode-usage.colors.v1';
+const THEME_STORAGE_KEY = 'opencode-usage.theme.v1';
+
+function readStoredTheme() {
+  try {
+    const v = localStorage.getItem(THEME_STORAGE_KEY);
+    return v === 'light' || v === 'dark' ? v : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+function systemTheme() {
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyTheme(preference) {
+  const resolved = preference === 'auto' ? systemTheme() : preference;
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.style.colorScheme = resolved;
+  return resolved;
+}
+
+function chartTheme() {
+  const style = getComputedStyle(document.documentElement);
+  const v = (name) => style.getPropertyValue(name).trim();
+  return {
+    text: v('--text'),
+    muted: v('--muted'),
+    axis: v('--border'),
+    split: v('--border'),
+    panel: v('--panel'),
+    tooltipBg: v('--panel'),
+    tooltipBorder: v('--border'),
+    tooltipText: v('--text'),
+  };
+}
 
 function normalizeHex(value) {
   const v = String(value ?? '').trim();
@@ -78,6 +114,7 @@ const app = createApp({
       health: { authStatus: 'unknown', logsCoveredUntil: null, gapMinutes: null, backfill: null, scheduler: {}, totalLogs: 0 },
       filters: { preset: 'today', customFrom: '', customTo: '', specificDate: '', accounts: [], model: '', category: 'inference', outcome: 'succeeded', q: '' },
       activeTab: 'dashboard',
+      theme: readStoredTheme(),
       autoRefresh: true,
       loading: false,
       clock: 0,
@@ -91,6 +128,7 @@ const app = createApp({
       tokenShare: [],
       logs: { items: [], total: 0, page: 1, pageSize: 50, pageCount: 1, sort: 'started_at', order: 'desc' },
       status: { snapshot: null },
+      statusHistory: [],
       accountsData: { accounts: [] },
       authStatus: { cookie: {} },
       cookieInput: '',
@@ -357,13 +395,31 @@ const app = createApp({
     function renderCostChart(ts) {
       const c = chart('chart-cost');
       if (!c) return;
+      const t = chartTheme();
       c.setOption({
         animation: false,
-        tooltip: { trigger: 'axis' },
-        legend: { top: 0, type: 'scroll' },
+        backgroundColor: 'transparent',
+        tooltip: {
+          trigger: 'axis',
+          backgroundColor: t.tooltipBg,
+          borderColor: t.tooltipBorder,
+          textStyle: { color: t.tooltipText },
+        },
+        legend: { top: 0, type: 'scroll', textStyle: { color: t.text } },
         grid: { left: 56, right: 16, top: 36, bottom: 28 },
-        xAxis: { type: 'category', data: ts.buckets, axisLabel: { hideOverlap: true } },
-        yAxis: { type: 'value', axisLabel: { formatter: (v) => `$${v}` } },
+        xAxis: {
+          type: 'category',
+          data: ts.buckets,
+          axisLabel: { hideOverlap: true, color: t.muted },
+          axisLine: { lineStyle: { color: t.axis } },
+          axisTick: { lineStyle: { color: t.axis } },
+        },
+        yAxis: {
+          type: 'value',
+          axisLabel: { formatter: (v) => `$${v}`, color: t.muted },
+          splitLine: { lineStyle: { color: t.split } },
+          axisLine: { show: false },
+        },
         series: ts.series.map((s) => {
           const color = ts.groupBy === 'account'
             ? accountColorFor(s.key)
@@ -608,9 +664,17 @@ const app = createApp({
       const c = chart('chart-account-cost');
       if (!c) return;
       const r = ringRadius();
+      const t = chartTheme();
       c.setOption({
         animation: false,
-        tooltip: { trigger: 'item', formatter: (p) => `${p.name}<br/>${formatUsd(p.value)} (${p.percent}%)` },
+        backgroundColor: 'transparent',
+        tooltip: {
+          trigger: 'item',
+          backgroundColor: t.tooltipBg,
+          borderColor: t.tooltipBorder,
+          textStyle: { color: t.tooltipText },
+          formatter: (p) => `${p.name}<br/>${formatUsd(p.value)} (${p.percent}%)`,
+        },
         series: [{
           type: 'pie',
           radius: [r * 0.42, r * 0.9],
@@ -619,7 +683,7 @@ const app = createApp({
           minAngle: 2,
           label: { show: false },
           labelLine: { show: false },
-          itemStyle: { borderColor: '#fff', borderWidth: 2, borderRadius: 4 },
+          itemStyle: { borderColor: t.panel, borderWidth: 2, borderRadius: 4 },
           data: rows.map((r) => ({
             name: r.name,
             value: Number(r.value.toFixed(6)),
@@ -634,6 +698,7 @@ const app = createApp({
       if (!c) return;
       const total = accounts.reduce((sum, a) => sum + a.value, 0) || 1;
       const r = ringRadius();
+      const t = chartTheme();
       const modelData = accounts.flatMap((account) =>
         account.models.map((model) => ({
           name: model.name,
@@ -645,8 +710,12 @@ const app = createApp({
       );
       c.setOption({
         animation: false,
+        backgroundColor: 'transparent',
         tooltip: {
           trigger: 'item',
+          backgroundColor: t.tooltipBg,
+          borderColor: t.tooltipBorder,
+          textStyle: { color: t.tooltipText },
           formatter: (p) => {
             const share = ((p.value / total) * 100).toFixed(1);
             if (p.seriesName === '模型') {
@@ -665,7 +734,7 @@ const app = createApp({
             radius: [r * 0.42, r * 0.62],
             center: ['50%', '50%'],
             label: { show: false },
-            itemStyle: { borderColor: '#fff', borderWidth: 2, borderRadius: 4 },
+            itemStyle: { borderColor: t.panel, borderWidth: 2, borderRadius: 4 },
             data: accounts.map((account) => ({
               name: account.name,
               value: account.value,
@@ -679,7 +748,7 @@ const app = createApp({
             center: ['50%', '50%'],
             label: { show: false },
             labelLine: { show: false },
-            itemStyle: { borderColor: '#fff', borderWidth: 2, borderRadius: 4 },
+            itemStyle: { borderColor: t.panel, borderWidth: 2, borderRadius: 4 },
             data: modelData,
           },
         ],
@@ -690,14 +759,45 @@ const app = createApp({
       const c = chart('chart-model');
       if (!c) return;
       const top = items.slice(0, 10).reverse();
+      const t = chartTheme();
       c.setOption({
         animation: false,
-        tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: (p) => `${p[0].name}<br/>${formatUsd(p[0].value)}` },
+        backgroundColor: 'transparent',
+        tooltip: {
+          trigger: 'axis',
+          axisPointer: { type: 'shadow' },
+          backgroundColor: t.tooltipBg,
+          borderColor: t.tooltipBorder,
+          textStyle: { color: t.tooltipText },
+          formatter: (p) => `${p[0].name}<br/>${formatUsd(p[0].value)}`,
+        },
         grid: { left: 140, right: 24, top: 16, bottom: 24 },
-        xAxis: { type: 'value', axisLabel: { formatter: (v) => `$${v}` } },
-        yAxis: { type: 'category', data: top.map((i) => i.label), axisLabel: { fontSize: 11 } },
+        xAxis: {
+          type: 'value',
+          axisLabel: { formatter: (v) => `$${v}`, color: t.muted },
+          splitLine: { lineStyle: { color: t.split } },
+          axisLine: { show: false },
+        },
+        yAxis: {
+          type: 'category',
+          data: top.map((i) => i.label),
+          axisLabel: { fontSize: 11, color: t.muted },
+          axisLine: { lineStyle: { color: t.axis } },
+          axisTick: { lineStyle: { color: t.axis } },
+        },
         series: [{ type: 'bar', data: top.map((i) => Number(i.cost.toFixed(6))), itemStyle: { color: primaryColor(), borderRadius: [0, 4, 4, 0] } }],
       }, true);
+    }
+
+    function rerenderChartsForTheme() {
+      if (state.activeTab === 'dashboard') {
+        if (state.tsData) renderCostChart(state.tsData);
+        if (state.costShare.length) renderCostDonut(state.costShare);
+        if (state.tokenShare.length) renderTokenDonut(state.tokenShare);
+        if (state.modelCost.length) renderModelChart(state.modelCost);
+      } else if (state.activeTab === 'status' && state.statusHistory.length) {
+        renderStatusChart(state.statusHistory);
+      }
     }
 
     async function loadLogs(page = state.logs.page) {
@@ -728,33 +828,51 @@ const app = createApp({
       }
     }
 
+    function renderStatusChart(items) {
+      const c = chart('chart-status');
+      if (!c) return;
+      const t = chartTheme();
+      c.setOption({
+        animation: false,
+        backgroundColor: 'transparent',
+        tooltip: {
+          trigger: 'axis',
+          backgroundColor: t.tooltipBg,
+          borderColor: t.tooltipBorder,
+          textStyle: { color: t.tooltipText },
+        },
+        legend: { top: 0, textStyle: { color: t.text } },
+        grid: { left: 64, right: 16, top: 36, bottom: 28 },
+        xAxis: {
+          type: 'category',
+          data: items.map((i) => fmtTime(i.capturedAt).slice(5, 16)),
+          axisLabel: { hideOverlap: true, color: t.muted },
+          axisLine: { lineStyle: { color: t.axis } },
+          axisTick: { lineStyle: { color: t.axis } },
+        },
+        yAxis: {
+          type: 'value',
+          axisLabel: { formatter: (v) => `$${v}`, color: t.muted },
+          splitLine: { lineStyle: { color: t.split } },
+          axisLine: { show: false },
+        },
+        series: [
+          { name: '月用量', type: 'line', smooth: true, showSymbol: false, data: items.map((i) => i.monthUsedUsd) },
+          { name: '周用量', type: 'line', smooth: true, showSymbol: false, data: items.map((i) => i.weekUsedUsd) },
+          { name: '5 小时', type: 'line', smooth: true, showSymbol: false, data: items.map((i) => i.fiveHourUsedUsd) },
+        ],
+      }, true);
+    }
+
     async function loadStatus() {
       const [snapshot, history] = await Promise.all([
         api('/api/status/latest'),
         api('/api/status/history', new URLSearchParams({ from: String(Date.now() - 7 * 86_400_000) })),
       ]);
       state.status.snapshot = snapshot.snapshot;
+      state.statusHistory = history.items;
       await nextTick();
-      const c = chart('chart-status');
-      if (c) {
-        c.setOption({
-          animation: false,
-          tooltip: { trigger: 'axis' },
-          legend: { top: 0 },
-          grid: { left: 64, right: 16, top: 36, bottom: 28 },
-          xAxis: {
-            type: 'category',
-            data: history.items.map((i) => fmtTime(i.capturedAt).slice(5, 16)),
-            axisLabel: { hideOverlap: true },
-          },
-          yAxis: { type: 'value', axisLabel: { formatter: (v) => `$${v}` } },
-          series: [
-            { name: '月用量', type: 'line', smooth: true, showSymbol: false, data: history.items.map((i) => i.monthUsedUsd) },
-            { name: '周用量', type: 'line', smooth: true, showSymbol: false, data: history.items.map((i) => i.weekUsedUsd) },
-            { name: '5 小时', type: 'line', smooth: true, showSymbol: false, data: history.items.map((i) => i.fiveHourUsedUsd) },
-          ],
-        }, true);
-      }
+      renderStatusChart(history.items);
     }
 
     async function loadAccounts() {
@@ -807,6 +925,16 @@ const app = createApp({
 
     function onFilterChange() {
       loadActiveTab();
+    }
+
+    function onThemeChange() {
+      applyTheme(state.theme);
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, state.theme);
+      } catch {
+        // ignore
+      }
+      rerenderChartsForTheme();
     }
 
     async function refreshAll() {
@@ -899,6 +1027,13 @@ const app = createApp({
 
     onMounted(async () => {
       document.body.classList.toggle('is-dashboard', state.activeTab === 'dashboard');
+      applyTheme(state.theme);
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+        if (state.theme === 'auto') {
+          applyTheme('auto');
+          rerenderChartsForTheme();
+        }
+      });
       await loadMeta();
       await loadActiveTab();
       await loadHealth();
@@ -962,6 +1097,7 @@ const app = createApp({
       switchTab,
       onPresetChange,
       onFilterChange,
+      onThemeChange,
       refreshAll,
       loadLogs,
       sortLogs,
