@@ -1,4 +1,5 @@
 import { config } from '../config.js';
+import { readColorDefaults } from '../color-defaults.js';
 import { all, get, run, setState } from '../db/index.js';
 import { cookieMeta, extractCookie, isValidCookie, maskCookie, maskValue, writeCookie } from '../opencode/cookie.js';
 import { validateAuth } from '../opencode/client.js';
@@ -153,6 +154,7 @@ export async function registerApi(app) {
       dateRange: { min: range?.min ?? null, max: range?.max ?? null, totalLogs: range?.total ?? 0 },
       health,
       timezone: { display: config.tzDisplay, offsetMinutes: config.tzOffsetMinutes },
+      colorDefaults: readColorDefaults(),
     };
   });
 

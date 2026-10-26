@@ -37,13 +37,44 @@ function formatMs(v) {
   return `${(n / 1000).toFixed(2)} s`;
 }
 
-const ACCOUNT_COLORS = ['#3b5bdb', '#2b8a3e', '#b45309', '#7048e8', '#c92a2a', '#0b7285'];
-const MODEL_COLORS = ['#7c5cff', '#0ea5a4', '#ef6c8c', '#f59e0b', '#5b8def', '#84cc16', '#d946ef', '#64748b'];
+const ACCOUNT_COLORS = ['#3B5BDB', '#2B8A3E', '#B45309', '#7048E8', '#C92A2A', '#0B7285'];
+const MODEL_COLORS = ['#7C5CFF', '#0EA5A4', '#EF6C8C', '#F59E0B', '#5B8DEF', '#84CC16', '#D946EF', '#64748B'];
+const DEFAULT_PRIMARY = '#3B6EF6';
+const COLOR_STORAGE_KEY = 'opencode-usage.colors.v1';
+
+function normalizeHex(value) {
+  const v = String(value ?? '').trim();
+  if (/^#[0-9a-f]{3}$/i.test(v)) return `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`.toUpperCase();
+  return /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : null;
+}
+
+function readStoredColors() {
+  const fallback = { primary: '', accounts: {}, models: {} };
+  try {
+    const data = JSON.parse(localStorage.getItem(COLOR_STORAGE_KEY) || 'null');
+    if (!data || typeof data !== 'object') return fallback;
+    const pickColors = (source) => {
+      const out = {};
+      for (const [key, value] of Object.entries(source || {})) {
+        const color = normalizeHex(value);
+        if (color) out[String(key)] = color;
+      }
+      return out;
+    };
+    return {
+      primary: normalizeHex(data.primary) || '',
+      accounts: pickColors(data.accounts),
+      models: pickColors(data.models),
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 const app = createApp({
   setup() {
     const state = reactive({
-      meta: { accounts: [], models: [], dateRange: { totalLogs: 0 }, timezone: { offsetMinutes: DEFAULT_TZ_OFFSET } },
+      meta: { accounts: [], models: [], dateRange: { totalLogs: 0 }, timezone: { offsetMinutes: DEFAULT_TZ_OFFSET }, colorDefaults: { accounts: {}, models: {} } },
       health: { authStatus: 'unknown', logsCoveredUntil: null, gapMinutes: null, backfill: null, scheduler: {}, totalLogs: 0 },
       filters: { preset: 'today', customFrom: '', customTo: '', specificDate: '', accounts: [], model: '', category: 'inference', outcome: 'succeeded', q: '' },
       activeTab: 'dashboard',
@@ -52,6 +83,9 @@ const app = createApp({
       clock: 0,
       summary: {},
       tsGroupBy: 'account',
+      tsData: null,
+      modelCost: [],
+      colorOverrides: readStoredColors(),
       statusBreakdown: [],
       costShare: [],
       tokenShare: [],
@@ -275,6 +309,10 @@ const app = createApp({
       const data = await api('/api/meta');
       state.meta = data;
       state.health = data.health;
+      for (const account of [...data.accounts].sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
+        accountColorFor(account.id);
+      }
+      for (const model of data.models || []) modelColorFor(model);
     }
 
     async function loadHealth() {
@@ -300,6 +338,8 @@ const app = createApp({
       ]);
 
       state.summary = summary;
+      state.tsData = ts;
+      state.modelCost = byModel.items;
       state.statusBreakdown = byStatus.items
         .filter((i) => {
           const code = Number(i.key);
@@ -324,14 +364,23 @@ const app = createApp({
         grid: { left: 56, right: 16, top: 36, bottom: 28 },
         xAxis: { type: 'category', data: ts.buckets, axisLabel: { hideOverlap: true } },
         yAxis: { type: 'value', axisLabel: { formatter: (v) => `$${v}` } },
-        series: ts.series.map((s) => ({
-          name: s.name,
-          type: 'line',
-          smooth: true,
-          showSymbol: false,
-          areaStyle: state.tsGroupBy === 'none' ? { opacity: 0.12 } : undefined,
-          data: s.cost,
-        })),
+        series: ts.series.map((s) => {
+          const color = ts.groupBy === 'account'
+            ? accountColorFor(s.key)
+            : ts.groupBy === 'model'
+              ? modelColorFor(s.key)
+              : primaryColor();
+          return {
+            name: s.name,
+            type: 'line',
+            smooth: true,
+            showSymbol: false,
+            lineStyle: { color },
+            itemStyle: { color },
+            areaStyle: ts.groupBy === 'none' ? { color, opacity: 0.12 } : undefined,
+            data: s.cost,
+          };
+        }),
       }, true);
     }
 
@@ -339,18 +388,154 @@ const app = createApp({
     const modelColorMap = new Map();
 
     function accountColorFor(key) {
-      if (!accountColorMap.has(key)) {
-        accountColorMap.set(key, ACCOUNT_COLORS[accountColorMap.size % ACCOUNT_COLORS.length]);
+      const k = String(key);
+      if (!accountColorMap.has(k)) {
+        accountColorMap.set(k, ACCOUNT_COLORS[accountColorMap.size % ACCOUNT_COLORS.length]);
       }
-      return accountColorMap.get(key);
+      const defaults = state.meta.colorDefaults?.accounts || {};
+      const account = state.meta.accounts.find((a) => String(a.id) === k);
+      const preset = defaults[k] || (account ? defaults[account.name] : null);
+      return state.colorOverrides.accounts[k] || preset || accountColorMap.get(k);
     }
 
     function modelColorFor(name) {
-      if (!modelColorMap.has(name)) {
-        modelColorMap.set(name, MODEL_COLORS[modelColorMap.size % MODEL_COLORS.length]);
+      const k = String(name);
+      if (!modelColorMap.has(k)) {
+        modelColorMap.set(k, MODEL_COLORS[modelColorMap.size % MODEL_COLORS.length]);
       }
-      return modelColorMap.get(name);
+      const preset = state.meta.colorDefaults?.models?.[k];
+      return state.colorOverrides.models[k] || preset || modelColorMap.get(k);
     }
+
+    function primaryColor() {
+      return state.colorOverrides.primary || DEFAULT_PRIMARY;
+    }
+
+    function persistColors() {
+      try {
+        localStorage.setItem(COLOR_STORAGE_KEY, JSON.stringify({
+          primary: state.colorOverrides.primary,
+          accounts: state.colorOverrides.accounts,
+          models: state.colorOverrides.models,
+        }));
+      } catch (err) {
+        console.warn('配色保存失败', err);
+      }
+    }
+
+    function applyColorOverrides() {
+      for (const row of state.costShare) row.color = accountColorFor(row.key);
+      for (const account of state.tokenShare) {
+        account.color = accountColorFor(account.key);
+        for (const model of account.models) model.color = modelColorFor(model.name);
+      }
+    }
+
+    function rerenderColorCharts() {
+      applyColorOverrides();
+      if (state.tsData) renderCostChart(state.tsData);
+      if (state.costShare.length) renderCostDonut(state.costShare);
+      if (state.tokenShare.length) renderTokenDonut(state.tokenShare);
+      if (state.modelCost.length) renderModelChart(state.modelCost);
+    }
+
+    function setPrimaryColor(value, event) {
+      const color = normalizeHex(value);
+      if (!color) {
+        if (event?.target) event.target.value = primaryColor();
+        return;
+      }
+      state.colorOverrides.primary = color;
+      if (event?.target) event.target.value = color;
+      persistColors();
+      rerenderColorCharts();
+    }
+
+    function resetPrimaryColor() {
+      state.colorOverrides.primary = '';
+      persistColors();
+      rerenderColorCharts();
+    }
+
+    function isPrimaryCustomized() {
+      return Boolean(state.colorOverrides.primary);
+    }
+
+    function setAccountColor(id, value, event) {
+      const color = normalizeHex(value);
+      if (!color) {
+        if (event?.target) event.target.value = accountColorFor(id);
+        return;
+      }
+      state.colorOverrides.accounts[String(id)] = color;
+      if (event?.target) event.target.value = color;
+      persistColors();
+      rerenderColorCharts();
+    }
+
+    function resetAccountColor(id) {
+      delete state.colorOverrides.accounts[String(id)];
+      persistColors();
+      rerenderColorCharts();
+    }
+
+    function isAccountCustomized(id) {
+      return Boolean(state.colorOverrides.accounts[String(id)]);
+    }
+
+    function setModelColor(name, value, event) {
+      const color = normalizeHex(value);
+      if (!color) {
+        if (event?.target) event.target.value = modelColorFor(name);
+        return;
+      }
+      state.colorOverrides.models[String(name)] = color;
+      if (event?.target) event.target.value = color;
+      persistColors();
+      rerenderColorCharts();
+    }
+
+    function resetModelColor(name) {
+      delete state.colorOverrides.models[String(name)];
+      persistColors();
+      rerenderColorCharts();
+    }
+
+    function isModelCustomized(name) {
+      return Boolean(state.colorOverrides.models[String(name)]);
+    }
+
+    function hasCustomColors() {
+      return Boolean(
+        state.colorOverrides.primary ||
+        Object.keys(state.colorOverrides.accounts).length ||
+        Object.keys(state.colorOverrides.models).length,
+      );
+    }
+
+    function resetAllColors() {
+      if (!window.confirm('恢复所有图表的默认颜色？')) return;
+      state.colorOverrides.primary = '';
+      state.colorOverrides.accounts = {};
+      state.colorOverrides.models = {};
+      persistColors();
+      rerenderColorCharts();
+    }
+
+    const colorModels = computed(() => {
+      const seen = new Set();
+      const out = [];
+      const add = (name) => {
+        if (name === null || name === undefined || name === '') return;
+        const key = String(name);
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push(key);
+      };
+      for (const model of state.meta.models || []) add(model);
+      for (const account of state.tokenShare) for (const model of account.models) add(model.name);
+      return out;
+    });
 
     function renderAccountCharts(items, modelItems) {
       for (const account of [...state.meta.accounts].sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
@@ -511,7 +696,7 @@ const app = createApp({
         grid: { left: 140, right: 24, top: 16, bottom: 24 },
         xAxis: { type: 'value', axisLabel: { formatter: (v) => `$${v}` } },
         yAxis: { type: 'category', data: top.map((i) => i.label), axisLabel: { fontSize: 11 } },
-        series: [{ type: 'bar', data: top.map((i) => Number(i.cost.toFixed(6))), itemStyle: { color: '#3b6ef6', borderRadius: [0, 4, 4, 0] } }],
+        series: [{ type: 'bar', data: top.map((i) => Number(i.cost.toFixed(6))), itemStyle: { color: primaryColor(), borderRadius: [0, 4, 4, 0] } }],
       }, true);
     }
 
@@ -749,6 +934,21 @@ const app = createApp({
       fmtTime,
       pretty,
       pct: (v) => `${((Number(v) || 0) * 100).toFixed(1)}%`,
+      primaryColor,
+      accountColor: accountColorFor,
+      modelColor: modelColorFor,
+      colorModels,
+      setPrimaryColor,
+      resetPrimaryColor,
+      isPrimaryCustomized,
+      setAccountColor,
+      resetAccountColor,
+      isAccountCustomized,
+      setModelColor,
+      resetModelColor,
+      isModelCustomized,
+      hasCustomColors,
+      resetAllColors,
       outcomeText,
       accountSummary,
       healthClass,

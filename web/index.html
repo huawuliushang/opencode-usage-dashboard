@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OpenCode 用量面板</title>
-  <link rel="stylesheet" href="/styles.css?v=8" />
+  <link rel="stylesheet" href="/styles.css?v=11" />
 </head>
 <body>
   <div id="app" v-cloak>
@@ -449,6 +449,49 @@
         </div>
 
         <div class="panel">
+          <div class="panel-head">
+            <h3>图表配色</h3>
+            <button class="btn small" @click="resetAllColors" :disabled="!hasCustomColors()">全部恢复默认</button>
+          </div>
+          <p class="muted small" style="margin-top:0">
+            颜色保存在本浏览器（localStorage），换浏览器或清除站点数据后会恢复默认；修改后图表即时生效。
+          </p>
+
+          <div class="color-row">
+            <span class="color-label">图表主色</span>
+            <input type="color" class="color-input" :value="primaryColor()" @input="setPrimaryColor($event.target.value)" />
+            <input type="text" class="color-text" :value="primaryColor()" maxlength="7" spellcheck="false" autocomplete="off" placeholder="#FF8C00"
+              @change="setPrimaryColor($event.target.value, $event)" @keydown.enter="setPrimaryColor($event.target.value, $event)" />
+            <span class="muted small">用于模型成本排行与「合计」趋势</span>
+            <button class="btn small" @click="resetPrimaryColor" :disabled="!isPrimaryCustomized()">恢复默认</button>
+          </div>
+
+          <h4>账号颜色</h4>
+          <div class="color-grid">
+            <div class="color-item" v-for="a in meta.accounts" :key="a.id">
+              <input type="color" class="color-input" :value="accountColor(a.id)" @input="setAccountColor(a.id, $event.target.value)" />
+              <span class="color-name" :title="a.name">{{ a.name }}</span>
+              <input type="text" class="color-text" :value="accountColor(a.id)" maxlength="7" spellcheck="false" autocomplete="off" placeholder="#FF8C00"
+                @change="setAccountColor(a.id, $event.target.value, $event)" @keydown.enter="setAccountColor(a.id, $event.target.value, $event)" />
+              <button class="btn small" @click="resetAccountColor(a.id)" :disabled="!isAccountCustomized(a.id)">默认</button>
+            </div>
+            <div class="muted small" v-if="!meta.accounts.length">暂无账号</div>
+          </div>
+
+          <h4>模型颜色</h4>
+          <div class="color-grid">
+            <div class="color-item" v-for="m in colorModels" :key="m">
+              <input type="color" class="color-input" :value="modelColor(m)" @input="setModelColor(m, $event.target.value)" />
+              <span class="color-name" :title="m">{{ m }}</span>
+              <input type="text" class="color-text" :value="modelColor(m)" maxlength="7" spellcheck="false" autocomplete="off" placeholder="#FF8C00"
+                @change="setModelColor(m, $event.target.value, $event)" @keydown.enter="setModelColor(m, $event.target.value, $event)" />
+              <button class="btn small" @click="resetModelColor(m)" :disabled="!isModelCustomized(m)">默认</button>
+            </div>
+            <div class="muted small" v-if="!colorModels.length">暂无模型</div>
+          </div>
+        </div>
+
+        <div class="panel">
           <div class="panel-head"><h3>回填进度</h3></div>
           <template v-if="backfill.active">
             <div class="progress large">
@@ -524,6 +567,6 @@
 
   <script src="/vendor/vue.global.prod.js"></script>
   <script src="/vendor/echarts.min.js"></script>
-  <script src="/app.js?v=8"></script>
+  <script src="/app.js?v=11"></script>
 </body>
 </html>

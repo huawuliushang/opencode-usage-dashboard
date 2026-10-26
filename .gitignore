@@ -6,3 +6,4 @@ data/secrets/
 web/vendor/
 *.log
 !.env.example
+data/color-defaults.json

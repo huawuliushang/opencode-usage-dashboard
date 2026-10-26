@@ -189,6 +189,24 @@ textarea { width: 100%; resize: vertical; }
 .account { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
 .account-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; gap: 10px; }
 
+/* 图表配色 */
+.color-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 8px; margin: 6px 0 2px; }
+.color-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; min-width: 0; }
+.color-item {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+  padding: 4px 7px; border: 1px solid var(--border); border-radius: 8px; background: #fafbfe;
+}
+.color-input { width: 34px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: #fff; cursor: pointer; flex: none; }
+.color-label { width: 72px; flex: none; color: var(--muted); font-size: 12px; }
+.color-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.color-text {
+  width: 76px; flex: none; padding: 3px 5px; border: 1px solid var(--border); border-radius: 6px;
+  background: #fff; color: var(--text); font-family: Consolas, "Courier New", monospace; font-size: 11px;
+  text-transform: uppercase;
+}
+.color-text:focus { outline: none; border-color: var(--primary); }
+.color-row .btn.small, .color-item .btn.small { flex: none; padding: 2px 7px; }
+
 /* 抽屉 */
 .drawer {
   position: fixed; top: 0; right: 0; width: min(620px, 92vw); height: 100vh;
