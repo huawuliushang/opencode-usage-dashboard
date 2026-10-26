@@ -115,6 +115,8 @@ Get-Content curl.txt -Raw | npm run auth:set
 | `POST /api/sync`、`POST /api/sync/backfill` | 手动同步 / 回填 |
 | `/api/export.csv` | 按当前筛选导出 CSV |
 
+> 所有 `POST` / `PUT` 写操作需要请求头 `x-opencode-usage: 1`，且跨站 `Origin` 会被拒绝；页面操作会自动带上，自己用 curl 调用时要手动加。对外暴露时请启用 `TLS_CERT_FILE` / `TLS_KEY_FILE` 或放在 HTTPS 反向代理后。
+
 筛选参数：`from`、`to`（epoch ms）、`account`（可重复）、`model`（可重复）、`category=inference|api|all`、`outcome=succeeded|failed|rejected|cancelled|all`（不传默认 `succeeded`）、`status`、`q`、`page`、`pageSize`、`sort`、`order`。
 
 ## 目录

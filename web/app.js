@@ -37,9 +37,57 @@ function formatMs(v) {
   return `${(n / 1000).toFixed(2)} s`;
 }
 
-const ACCOUNT_COLORS = ['#3B5BDB', '#2B8A3E', '#B45309', '#7048E8', '#C92A2A', '#0B7285'];
-const MODEL_COLORS = ['#7C5CFF', '#0EA5A4', '#EF6C8C', '#F59E0B', '#5B8DEF', '#84CC16', '#D946EF', '#64748B'];
-const DEFAULT_PRIMARY = '#3B6EF6';
+const CHART_THEMES = {
+  default: {
+    name: '经典',
+    primary: '#3B6EF6',
+    accounts: ['#5B8FF9', '#61DDAA', '#F6BD16', '#7262FD', '#F6903D', '#008685'],
+    models: ['#78D3F8', '#65789B', '#F08BB4', '#FF9D4D', '#9270CA', '#5AD8A6', '#FFC75F', '#B6A2DE'],
+  },
+  cool: {
+    name: '海盐',
+    primary: '#2F80ED',
+    accounts: ['#1E88E5', '#00ACC1', '#43A047', '#8E24AA', '#00897B', '#5E72E4'],
+    models: ['#64B5F6', '#4DD0E1', '#81C784', '#BA68C8', '#4FC3F7', '#9575CD', '#7986CB', '#26A69A'],
+  },
+  warm: {
+    name: '日落',
+    primary: '#F4511E',
+    accounts: ['#E53935', '#FB8C00', '#F9A825', '#D81B60', '#8E24AA', '#8D6E63'],
+    models: ['#FF8A65', '#FFB74D', '#FFD54F', '#F06292', '#BA68C8', '#FF7043', '#A1887F', '#FFCC80'],
+  },
+  vivid: {
+    name: '霓虹',
+    primary: '#D500F9',
+    accounts: ['#00BCD4', '#FF4081', '#FFC107', '#00C853', '#7C4DFF', '#FF9100'],
+    models: ['#E040FB', '#448AFF', '#FFD600', '#00E676', '#FF5252', '#00E5FF', '#FFAB40', '#651FFF'],
+  },
+  pastel: {
+    name: '莫兰迪',
+    primary: '#5E7487',
+    accounts: ['#6F8499', '#7E946F', '#B88763', '#8B7E99', '#A66B6B', '#5F7C7C'],
+    models: ['#A8B8C8', '#A9BFA0', '#D4B08C', '#B3A8C9', '#C99A9A', '#8FB3B3', '#D8C3A5', '#9BAEBF'],
+  },
+  nord: {
+    name: '极地',
+    primary: '#BF616A',
+    accounts: ['#5E81AC', '#88C0D0', '#A3BE8C', '#D08770', '#B48EAD', '#8FBCBB'],
+    models: ['#6D8EAE', '#9FC3D9', '#B8CBA0', '#E3B08A', '#C9A3C0', '#A8CFC9', '#F0D79B', '#7E93AE'],
+  },
+  candy: {
+    name: '糖果',
+    primary: '#8B5CF6',
+    accounts: ['#F472B6', '#38BDF8', '#FBBF24', '#34D399', '#C084FC', '#FB7185'],
+    models: ['#F9A8D4', '#7DD3FC', '#FDE047', '#6EE7B7', '#D8B4FE', '#FDA4AF', '#A5B4FC', '#67E8F9'],
+  },
+};
+const DEFAULT_CHART_THEME = 'default';
+const CHART_THEME_STORAGE_KEY = 'opencode-usage.chart-theme.v1';
+const CHART_THEME_OPTIONS = Object.entries(CHART_THEMES).map(([key, theme]) => ({
+  key,
+  name: theme.name,
+  preview: [theme.primary, theme.accounts[0], theme.accounts[1], theme.models[0], theme.models[1]],
+}));
 const COLOR_STORAGE_KEY = 'opencode-usage.colors.v1';
 const THEME_STORAGE_KEY = 'opencode-usage.theme.v1';
 
@@ -49,6 +97,15 @@ function readStoredTheme() {
     return v === 'light' || v === 'dark' ? v : 'auto';
   } catch {
     return 'auto';
+  }
+}
+
+function readStoredChartTheme() {
+  try {
+    const v = localStorage.getItem(CHART_THEME_STORAGE_KEY);
+    return CHART_THEMES[v] ? v : DEFAULT_CHART_THEME;
+  } catch {
+    return DEFAULT_CHART_THEME;
   }
 }
 
@@ -84,23 +141,25 @@ function normalizeHex(value) {
   return /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : null;
 }
 
+function sanitizeColorMap(source) {
+  const out = {};
+  if (!source || typeof source !== 'object') return out;
+  for (const [key, value] of Object.entries(source)) {
+    const color = normalizeHex(value);
+    if (color) out[String(key)] = color;
+  }
+  return out;
+}
+
 function readStoredColors() {
   const fallback = { primary: '', accounts: {}, models: {} };
   try {
     const data = JSON.parse(localStorage.getItem(COLOR_STORAGE_KEY) || 'null');
     if (!data || typeof data !== 'object') return fallback;
-    const pickColors = (source) => {
-      const out = {};
-      for (const [key, value] of Object.entries(source || {})) {
-        const color = normalizeHex(value);
-        if (color) out[String(key)] = color;
-      }
-      return out;
-    };
     return {
       primary: normalizeHex(data.primary) || '',
-      accounts: pickColors(data.accounts),
-      models: pickColors(data.models),
+      accounts: sanitizeColorMap(data.accounts),
+      models: sanitizeColorMap(data.models),
     };
   } catch {
     return fallback;
@@ -115,6 +174,7 @@ const app = createApp({
       filters: { preset: 'today', customFrom: '', customTo: '', specificDate: '', accounts: [], model: '', category: 'inference', outcome: 'succeeded', q: '' },
       activeTab: 'dashboard',
       theme: readStoredTheme(),
+      chartTheme: readStoredChartTheme(),
       autoRefresh: true,
       loading: false,
       clock: 0,
@@ -123,6 +183,9 @@ const app = createApp({
       tsData: null,
       modelCost: [],
       colorOverrides: readStoredColors(),
+      colorSyncState: 'idle',
+      colorSyncError: '',
+      colorSyncAt: null,
       statusBreakdown: [],
       costShare: [],
       tokenShare: [],
@@ -344,13 +407,23 @@ const app = createApp({
     // ---- 加载 ----
 
     async function loadMeta() {
-      const data = await api('/api/meta');
+      const [data, remote] = await Promise.all([
+        api('/api/meta'),
+        api('/api/color-settings').catch((err) => ({ error: err })),
+      ]);
       state.meta = data;
       state.health = data.health;
-      for (const account of [...data.accounts].sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
-        accountColorFor(account.id);
+      if (!colorSettingsLoaded && remote && !remote.error) {
+        colorSettingsLoaded = true;
+        if (remote.settings) {
+          applyServerColorSettings(remote.settings);
+          state.colorSyncState = 'saved';
+          state.colorSyncAt = remote.updatedAt || Date.now();
+        } else if (hasLocalColorSettings()) {
+          syncColorsNow();
+        }
       }
-      for (const model of data.models || []) modelColorFor(model);
+      seedPalette(data);
     }
 
     async function loadHealth() {
@@ -401,6 +474,7 @@ const app = createApp({
         backgroundColor: 'transparent',
         tooltip: {
           trigger: 'axis',
+          renderMode: 'richText',
           backgroundColor: t.tooltipBg,
           borderColor: t.tooltipBorder,
           textStyle: { color: t.tooltipText },
@@ -443,10 +517,15 @@ const app = createApp({
     const accountColorMap = new Map();
     const modelColorMap = new Map();
 
+    function activeChartTheme() {
+      return CHART_THEMES[state.chartTheme] || CHART_THEMES[DEFAULT_CHART_THEME];
+    }
+
     function accountColorFor(key) {
       const k = String(key);
       if (!accountColorMap.has(k)) {
-        accountColorMap.set(k, ACCOUNT_COLORS[accountColorMap.size % ACCOUNT_COLORS.length]);
+        const palette = activeChartTheme().accounts;
+        accountColorMap.set(k, palette[accountColorMap.size % palette.length]);
       }
       const defaults = state.meta.colorDefaults?.accounts || {};
       const account = state.meta.accounts.find((a) => String(a.id) === k);
@@ -457,14 +536,21 @@ const app = createApp({
     function modelColorFor(name) {
       const k = String(name);
       if (!modelColorMap.has(k)) {
-        modelColorMap.set(k, MODEL_COLORS[modelColorMap.size % MODEL_COLORS.length]);
+        const palette = activeChartTheme().models;
+        modelColorMap.set(k, palette[modelColorMap.size % palette.length]);
       }
       const preset = state.meta.colorDefaults?.models?.[k];
       return state.colorOverrides.models[k] || preset || modelColorMap.get(k);
     }
 
     function primaryColor() {
-      return state.colorOverrides.primary || DEFAULT_PRIMARY;
+      return state.colorOverrides.primary || activeChartTheme().primary;
+    }
+
+    function seedPalette(meta) {
+      const accounts = [...(meta.accounts || [])].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      for (const account of accounts) accountColorFor(account.id);
+      for (const model of meta.models || []) modelColorFor(model);
     }
 
     function persistColors() {
@@ -478,6 +564,94 @@ const app = createApp({
         console.warn('配色保存失败', err);
       }
     }
+
+    let colorSyncTimer = null;
+    let colorSyncInFlight = false;
+    let colorSyncQueued = false;
+    let colorSettingsLoaded = false;
+
+    function colorPayload() {
+      return {
+        primary: state.colorOverrides.primary,
+        accounts: state.colorOverrides.accounts,
+        models: state.colorOverrides.models,
+        chartTheme: state.chartTheme,
+      };
+    }
+
+    function hasLocalColorSettings() {
+      return Boolean(
+        state.colorOverrides.primary ||
+        Object.keys(state.colorOverrides.accounts).length ||
+        Object.keys(state.colorOverrides.models).length ||
+        state.chartTheme !== DEFAULT_CHART_THEME,
+      );
+    }
+
+    function applyServerColorSettings(settings) {
+      if (!settings || typeof settings !== 'object') return;
+      state.colorOverrides.primary = normalizeHex(settings.primary) || '';
+      state.colorOverrides.accounts = sanitizeColorMap(settings.accounts);
+      state.colorOverrides.models = sanitizeColorMap(settings.models);
+      if (CHART_THEMES[settings.chartTheme]) state.chartTheme = settings.chartTheme;
+      persistColors();
+      try {
+        localStorage.setItem(CHART_THEME_STORAGE_KEY, state.chartTheme);
+      } catch {
+        // ignore
+      }
+      accountColorMap.clear();
+      modelColorMap.clear();
+    }
+
+    function scheduleColorSync() {
+      clearTimeout(colorSyncTimer);
+      colorSyncTimer = setTimeout(() => syncColorsNow(), 500);
+    }
+
+    async function syncColorsNow() {
+      clearTimeout(colorSyncTimer);
+      if (colorSyncInFlight) {
+        colorSyncQueued = true;
+        return;
+      }
+      colorSyncInFlight = true;
+      state.colorSyncState = 'saving';
+      state.colorSyncError = '';
+      try {
+        const res = await fetch('/api/color-settings', {
+          method: 'PUT',
+          headers: {
+            'content-type': 'application/json',
+            'x-opencode-usage': '1',
+          },
+          body: JSON.stringify(colorPayload()),
+        });
+        if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          throw new Error(`${res.status}${text ? ` ${text.slice(0, 120)}` : ''}`);
+        }
+        const data = await res.json();
+        state.colorSyncState = 'saved';
+        state.colorSyncAt = data.updatedAt || Date.now();
+      } catch (err) {
+        state.colorSyncState = 'error';
+        state.colorSyncError = err.message;
+      } finally {
+        colorSyncInFlight = false;
+        if (colorSyncQueued) {
+          colorSyncQueued = false;
+          syncColorsNow();
+        }
+      }
+    }
+
+    const colorSyncText = computed(() => {
+      if (state.colorSyncState === 'saving') return '正在同步配色到服务器…';
+      if (state.colorSyncState === 'saved') return `已同步到服务器 · ${fmtTime(state.colorSyncAt).slice(11)}`;
+      if (state.colorSyncState === 'error') return `同步失败：${state.colorSyncError}（修改仍保存在本浏览器）`;
+      return '修改后自动同步到服务器';
+    });
 
     function applyColorOverrides() {
       for (const row of state.costShare) row.color = accountColorFor(row.key);
@@ -495,6 +669,24 @@ const app = createApp({
       if (state.modelCost.length) renderModelChart(state.modelCost);
     }
 
+    function setChartTheme(key) {
+      if (!CHART_THEMES[key] || state.chartTheme === key) return;
+      state.chartTheme = key;
+      try {
+        localStorage.setItem(CHART_THEME_STORAGE_KEY, key);
+      } catch {
+        // ignore
+      }
+      accountColorMap.clear();
+      modelColorMap.clear();
+      seedPalette(state.meta);
+      rerenderColorCharts();
+      if (state.activeTab === 'status' && state.statusHistory.length) {
+        renderStatusChart(state.statusHistory);
+      }
+      scheduleColorSync();
+    }
+
     function setPrimaryColor(value, event) {
       const color = normalizeHex(value);
       if (!color) {
@@ -505,12 +697,14 @@ const app = createApp({
       if (event?.target) event.target.value = color;
       persistColors();
       rerenderColorCharts();
+      scheduleColorSync();
     }
 
     function resetPrimaryColor() {
       state.colorOverrides.primary = '';
       persistColors();
       rerenderColorCharts();
+      scheduleColorSync();
     }
 
     function isPrimaryCustomized() {
@@ -527,12 +721,14 @@ const app = createApp({
       if (event?.target) event.target.value = color;
       persistColors();
       rerenderColorCharts();
+      scheduleColorSync();
     }
 
     function resetAccountColor(id) {
       delete state.colorOverrides.accounts[String(id)];
       persistColors();
       rerenderColorCharts();
+      scheduleColorSync();
     }
 
     function isAccountCustomized(id) {
@@ -549,12 +745,14 @@ const app = createApp({
       if (event?.target) event.target.value = color;
       persistColors();
       rerenderColorCharts();
+      scheduleColorSync();
     }
 
     function resetModelColor(name) {
       delete state.colorOverrides.models[String(name)];
       persistColors();
       rerenderColorCharts();
+      scheduleColorSync();
     }
 
     function isModelCustomized(name) {
@@ -576,6 +774,7 @@ const app = createApp({
       state.colorOverrides.models = {};
       persistColors();
       rerenderColorCharts();
+      scheduleColorSync();
     }
 
     const colorModels = computed(() => {
@@ -670,10 +869,11 @@ const app = createApp({
         backgroundColor: 'transparent',
         tooltip: {
           trigger: 'item',
+          renderMode: 'richText',
           backgroundColor: t.tooltipBg,
           borderColor: t.tooltipBorder,
           textStyle: { color: t.tooltipText },
-          formatter: (p) => `${p.name}<br/>${formatUsd(p.value)} (${p.percent}%)`,
+          formatter: (p) => `${p.name}\n${formatUsd(p.value)} (${p.percent}%)`,
         },
         series: [{
           type: 'pie',
@@ -713,6 +913,7 @@ const app = createApp({
         backgroundColor: 'transparent',
         tooltip: {
           trigger: 'item',
+          renderMode: 'richText',
           backgroundColor: t.tooltipBg,
           borderColor: t.tooltipBorder,
           textStyle: { color: t.tooltipText },
@@ -722,9 +923,9 @@ const app = createApp({
               const within = p.data.accountValue
                 ? ((p.value / p.data.accountValue) * 100).toFixed(1)
                 : '0.0';
-              return `${p.data.account} / ${p.name}<br/>${formatInt(p.value)} Token（占账号 ${within}%，占总 ${share}%）`;
+              return `${p.data.account} / ${p.name}\n${formatInt(p.value)} Token（占账号 ${within}%，占总 ${share}%）`;
             }
-            return `${p.name}<br/>${formatInt(p.value)} Token（占总 ${share}%）`;
+            return `${p.name}\n${formatInt(p.value)} Token（占总 ${share}%）`;
           },
         },
         series: [
@@ -766,10 +967,11 @@ const app = createApp({
         tooltip: {
           trigger: 'axis',
           axisPointer: { type: 'shadow' },
+          renderMode: 'richText',
           backgroundColor: t.tooltipBg,
           borderColor: t.tooltipBorder,
           textStyle: { color: t.tooltipText },
-          formatter: (p) => `${p[0].name}<br/>${formatUsd(p[0].value)}`,
+          formatter: (p) => `${p[0].name}\n${formatUsd(p[0].value)}`,
         },
         grid: { left: 140, right: 24, top: 16, bottom: 24 },
         xAxis: {
@@ -832,11 +1034,13 @@ const app = createApp({
       const c = chart('chart-status');
       if (!c) return;
       const t = chartTheme();
+      const palette = activeChartTheme().models;
       c.setOption({
         animation: false,
         backgroundColor: 'transparent',
         tooltip: {
           trigger: 'axis',
+          renderMode: 'richText',
           backgroundColor: t.tooltipBg,
           borderColor: t.tooltipBorder,
           textStyle: { color: t.tooltipText },
@@ -857,9 +1061,9 @@ const app = createApp({
           axisLine: { show: false },
         },
         series: [
-          { name: '月用量', type: 'line', smooth: true, showSymbol: false, data: items.map((i) => i.monthUsedUsd) },
-          { name: '周用量', type: 'line', smooth: true, showSymbol: false, data: items.map((i) => i.weekUsedUsd) },
-          { name: '5 小时', type: 'line', smooth: true, showSymbol: false, data: items.map((i) => i.fiveHourUsedUsd) },
+          { name: '月用量', type: 'line', smooth: true, showSymbol: false, lineStyle: { color: palette[0] }, itemStyle: { color: palette[0] }, data: items.map((i) => i.monthUsedUsd) },
+          { name: '周用量', type: 'line', smooth: true, showSymbol: false, lineStyle: { color: palette[1] }, itemStyle: { color: palette[1] }, data: items.map((i) => i.weekUsedUsd) },
+          { name: '5 小时', type: 'line', smooth: true, showSymbol: false, lineStyle: { color: palette[2] }, itemStyle: { color: palette[2] }, data: items.map((i) => i.fiveHourUsedUsd) },
         ],
       }, true);
     }
@@ -944,13 +1148,17 @@ const app = createApp({
 
     async function manualSync() {
       state.settingsMessage = '已触发同步，稍后查看状态...';
-      await fetch('/api/sync', { method: 'POST' });
+      await fetch('/api/sync', { method: 'POST', headers: { 'x-opencode-usage': '1' } });
       setTimeout(loadSettings, 2000);
     }
 
     async function manualBackfill() {
       state.settingsMessage = '已触发回填...';
-      await fetch('/api/sync/backfill', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      await fetch('/api/sync/backfill', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-opencode-usage': '1' },
+        body: '{}',
+      });
       setTimeout(loadSettings, 1500);
     }
 
@@ -962,7 +1170,7 @@ const app = createApp({
       try {
         const res = await fetch('/api/sync/backfill', {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', 'x-opencode-usage': '1' },
           body: JSON.stringify({ from: earliest, to: Date.now(), reason: 'manual_bootstrap' }),
         });
         const data = await res.json().catch(() => ({}));
@@ -985,7 +1193,7 @@ const app = createApp({
       try {
         const res = await fetch('/api/auth/parse', {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', 'x-opencode-usage': '1' },
           body: JSON.stringify({ text: state.cookieInput }),
         });
         const data = await res.json().catch(() => ({}));
@@ -1009,7 +1217,7 @@ const app = createApp({
       try {
         const res = await fetch('/api/auth/cookie', {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', 'x-opencode-usage': '1' },
           body: JSON.stringify({ cookie: state.cookieInput.trim() }),
         });
         const data = await res.json().catch(() => ({}));
@@ -1073,6 +1281,10 @@ const app = createApp({
       accountColor: accountColorFor,
       modelColor: modelColorFor,
       colorModels,
+      chartThemeOptions: CHART_THEME_OPTIONS,
+      setChartTheme,
+      colorSyncText,
+      syncColorsNow,
       setPrimaryColor,
       resetPrimaryColor,
       isPrimaryCustomized,

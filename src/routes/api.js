@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import { readColorDefaults } from '../color-defaults.js';
+import { readColorSettings, writeColorSettings } from '../color-settings.js';
 import { all, get, run, setState } from '../db/index.js';
 import { cookieMeta, extractCookie, isValidCookie, maskCookie, maskValue, writeCookie } from '../opencode/cookie.js';
 import { validateAuth } from '../opencode/client.js';
@@ -30,8 +31,10 @@ function buildFilter(query, { defaultCategory = 'inference', defaultOutcome = 's
   const now = Date.now();
   const fromRaw = Number(query.from);
   const toRaw = Number(query.to);
-  const from = Number.isFinite(fromRaw) && fromRaw > 0 ? fromRaw : now - 7 * 86_400_000;
   const to = Number.isFinite(toRaw) && toRaw > 0 ? toRaw : now;
+  let from = Number.isFinite(fromRaw) && fromRaw > 0 ? fromRaw : now - 7 * 86_400_000;
+  const maxRangeMs = 400 * 86_400_000;
+  if (to - from > maxRangeMs) from = to - maxRangeMs;
 
   const where = ['l.started_at >= ?', 'l.started_at <= ?'];
   const params = [from, to];
@@ -92,6 +95,18 @@ function maskName(name) {
   const chars = Array.from(raw);
   if (chars.length <= 1) return raw;
   return chars[0] + '*'.repeat(chars.length - 1);
+}
+
+const SENSITIVE_KEY = /(^|[_-])(authorization|cookie|api-?key|apikey|token|secret|password)$/i;
+
+function redactSensitive(value, depth = 0) {
+  if (depth > 8 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((item) => redactSensitive(item, depth + 1));
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    out[key] = SENSITIVE_KEY.test(key) ? '[redacted]' : redactSensitive(item, depth + 1);
+  }
+  return out;
 }
 
 function labelFor(id, map) {
@@ -156,6 +171,20 @@ export async function registerApi(app) {
       timezone: { display: config.tzDisplay, offsetMinutes: config.tzOffsetMinutes },
       colorDefaults: readColorDefaults(),
     };
+  });
+
+  app.get('/api/color-settings', async () => readColorSettings());
+
+  app.put('/api/color-settings', async (req, reply) => {
+    const contentType = String(req.headers['content-type'] || '').toLowerCase();
+    if (!contentType.startsWith('application/json')) {
+      return reply.code(415).send({ error: 'content-type must be application/json' });
+    }
+    try {
+      return writeColorSettings(req.body);
+    } catch (err) {
+      return reply.code(400).send({ error: err.message });
+    }
   });
 
   app.get('/api/stats/summary', async (req) => {
@@ -240,10 +269,15 @@ export async function registerApi(app) {
     };
   });
 
-  app.get('/api/stats/timeseries', async (req) => {
+  app.get('/api/stats/timeseries', async (req, reply) => {
     const bucket = req.query.bucket === 'hour' ? 'hour' : 'day';
     const groupBy = ['account', 'model', 'none'].includes(req.query.groupBy) ? req.query.groupBy : 'account';
     const { where, params, from, to } = buildFilter(req.query);
+    const step = bucket === 'hour' ? 3_600_000 : 86_400_000;
+    const maxBuckets = 5000;
+    if (Math.floor((to - from) / step) + 1 > maxBuckets) {
+      return reply.code(400).send({ error: `时间范围过大，最多 ${maxBuckets} 个数据点` });
+    }
 
     const keyExpr =
       groupBy === 'account' ? 'l.service_account_id' : groupBy === 'model' ? 'l.model' : `'total'`;
@@ -397,7 +431,7 @@ export async function registerApi(app) {
     const parsed = {};
     for (const field of ['attempts_json', 'request_headers_json', 'response_headers_json', 'metadata_json', 'raw_json']) {
       try {
-        parsed[field] = row[field] ? JSON.parse(row[field]) : null;
+        parsed[field] = row[field] ? redactSensitive(JSON.parse(row[field])) : null;
       } catch {
         parsed[field] = null;
       }

@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import { config, log, ROOT } from './config.js';
 import { closeDb, getState } from './db/index.js';
 import { authInfo, parseBasicHeader, verifyCredentials } from './auth.js';
+import { createRateLimiter } from './rate-limit.js';
 import { registerApi } from './routes/api.js';
 import { startScheduler, stopScheduler } from './sync/engine.js';
 
@@ -34,9 +35,47 @@ function etagMatches(header, etag) {
   });
 }
 
+if (Boolean(config.tlsCertFile) !== Boolean(config.tlsKeyFile)) {
+  throw new Error('TLS_CERT_FILE 和 TLS_KEY_FILE 必须同时配置');
+}
+
+const tls = config.tlsCertFile
+  ? { cert: fs.readFileSync(config.tlsCertFile), key: fs.readFileSync(config.tlsKeyFile) }
+  : null;
+
 const app = Fastify({
   logger: false,
   bodyLimit: 1024 * 1024,
+  ...(tls ? { https: tls } : {}),
+});
+
+const authFailures = createRateLimiter({ windowMs: 5 * 60_000, max: 20 });
+const writeLimiter = createRateLimiter({ windowMs: 60_000, max: 60 });
+
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+app.addHook('onSend', async (req, reply, payload) => {
+  reply.header('x-content-type-options', 'nosniff');
+  reply.header('x-frame-options', 'DENY');
+  reply.header('referrer-policy', 'no-referrer');
+  reply.header('permissions-policy', 'geolocation=(), microphone=(), camera=()');
+  reply.header('content-security-policy', CSP);
+  if (req.url.startsWith('/api/')) reply.header('cache-control', 'no-store');
+  if (req.protocol === 'https' || req.headers['x-forwarded-proto'] === 'https') {
+    reply.header('strict-transport-security', 'max-age=31536000');
+  }
+  return payload;
 });
 
 // 全局登录校验（HTTP Basic Auth），保护页面与所有 API
@@ -52,10 +91,25 @@ app.addHook('onRequest', async (req, reply) => {
   }
 
   const credentials = parseBasicHeader(req.headers.authorization);
-  if (credentials && verifyCredentials(credentials.user, credentials.password)) return;
+  if (credentials && verifyCredentials(credentials.user, credentials.password)) {
+    authFailures.reset(String(req.ip || 'unknown'));
+    return;
+  }
+
+  const limit = authFailures.hit(String(req.ip || 'unknown'));
+  reply.header('cache-control', 'no-store');
+  if (!limit.allowed) {
+    reply.header('retry-after', String(limit.retryAfter));
+    if (req.url.startsWith('/api/')) {
+      return reply.code(429).send({ error: 'too many failed login attempts' });
+    }
+    return reply.code(429).type('text/html; charset=utf-8').send(
+      '<meta charset="utf-8"><title>尝试过多</title><div style="font-family:sans-serif;padding:40px">' +
+        '<h1>429 尝试过多</h1><p>请稍后再试。</p></div>',
+    );
+  }
 
   reply.header('www-authenticate', 'Basic realm="opencode-usage", charset="UTF-8"');
-  reply.header('cache-control', 'no-store');
   if (req.url.startsWith('/api/')) {
     return reply.code(401).send({ error: 'unauthorized' });
   }
@@ -63,6 +117,34 @@ app.addHook('onRequest', async (req, reply) => {
     '<meta charset="utf-8"><title>需要登录</title><div style="font-family:sans-serif;padding:40px">' +
       '<h1>401 需要登录</h1><p>这个页面受密码保护，请输入用户名和密码。</p></div>',
   );
+});
+
+// 所有写请求要求同源头 + 自定义请求头，降低 CSRF 风险
+app.addHook('onRequest', async (req, reply) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return;
+
+  const limit = writeLimiter.hit(String(req.ip || 'unknown'));
+  if (!limit.allowed) {
+    reply.header('retry-after', String(limit.retryAfter));
+    return reply.code(429).send({ error: 'too many write requests' });
+  }
+
+  if (req.headers['x-opencode-usage'] !== '1') {
+    return reply.code(403).send({ error: 'forbidden' });
+  }
+
+  const origin = req.headers.origin;
+  if (origin) {
+    let originHost;
+    try {
+      originHost = new URL(origin).host;
+    } catch {
+      originHost = null;
+    }
+    if (!originHost || originHost !== req.headers.host) {
+      return reply.code(403).send({ error: 'invalid origin' });
+    }
+  }
 });
 
 function registerStatic() {
@@ -105,11 +187,21 @@ function registerStatic() {
 }
 
 async function main() {
+  const loopback = ['127.0.0.1', '::1', 'localhost'].includes(config.host);
+  if (!tls && !loopback && !config.allowInsecureRemote) {
+    throw new Error(
+      '监听非本机地址必须启用 TLS（TLS_CERT_FILE / TLS_KEY_FILE）；如确需明文暴露，设置 ALLOW_INSECURE_REMOTE=true',
+    );
+  }
+  if (!tls && !loopback) {
+    log('警告: 正在以明文 HTTP 监听非本机地址，Basic Auth 凭据可能被窃听');
+  }
+
   await registerApi(app);
   registerStatic();
 
   await app.listen({ host: config.host, port: config.port });
-  log(`服务已启动: http://${config.host}:${config.port}`);
+  log(`服务已启动: ${tls ? 'https' : 'http'}://${config.host}:${config.port}`);
   log(`数据库: ${config.dbPath}`);
   log(`Cookie 文件: ${config.cookieFile} (${getState('auth_status', 'unknown')})`);
   const info = authInfo();

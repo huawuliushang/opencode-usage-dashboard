@@ -123,6 +123,12 @@ CREATE TABLE IF NOT EXISTS sync_state (
   updated_at INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS color_settings (
+  scope      TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS backfill_jobs (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   status        TEXT NOT NULL,

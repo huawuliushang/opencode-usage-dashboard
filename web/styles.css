@@ -246,6 +246,19 @@ textarea { width: 100%; resize: vertical; }
 /* 图表配色 */
 .color-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 8px; margin: 6px 0 2px; }
 .color-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; min-width: 0; }
+.color-sync { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -2px 0 8px; }
+.sync-error { color: var(--danger-text); }
+.chart-theme-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 2px 0 6px; }
+.chart-theme-options { display: flex; gap: 6px; flex-wrap: wrap; }
+.chart-theme-option {
+  display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--input-bg);
+  color: var(--text); font-size: 12px; cursor: pointer;
+}
+.chart-theme-option:hover { border-color: var(--primary); }
+.chart-theme-option.active { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); color: var(--primary); }
+.theme-dots { display: inline-flex; gap: 2px; }
+.theme-dots i { width: 8px; height: 8px; border-radius: 50%; display: block; }
 .color-item {
   display: flex; align-items: center; gap: 7px; min-width: 0;
   padding: 4px 7px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-alt);

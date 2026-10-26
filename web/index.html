@@ -4,18 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OpenCode 用量面板</title>
-  <script>
-    (function () {
-      try {
-        var pref = localStorage.getItem('opencode-usage.theme.v1');
-        if (pref !== 'light' && pref !== 'dark') pref = 'auto';
-        var dark = pref === 'dark' || (pref === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-        document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-      } catch (e) {}
-    })();
-  </script>
-  <link rel="stylesheet" href="/styles.css?v=12" />
+  <script src="/theme-boot.js?v=1"></script>
+  <link rel="stylesheet" href="/styles.css?v=14" />
 </head>
 <body>
   <div id="app" v-cloak>
@@ -470,8 +460,27 @@
             <button class="btn small" @click="resetAllColors" :disabled="!hasCustomColors()">全部恢复默认</button>
           </div>
           <p class="muted small" style="margin-top:0">
-            颜色保存在本浏览器（localStorage），换浏览器或清除站点数据后会恢复默认；修改后图表即时生效。
+            配色会保存在服务器数据库并同步到其他浏览器；修改后自动保存，图表即时生效。
           </p>
+
+          <div class="color-sync">
+            <span class="small" :class="colorSyncState === 'error' ? 'sync-error' : 'muted'">{{ colorSyncText }}</span>
+            <button class="btn small" @click="syncColorsNow" :disabled="colorSyncState === 'saving'">立即同步</button>
+          </div>
+
+          <div class="chart-theme-row">
+            <span class="color-label">配色主题</span>
+            <div class="chart-theme-options">
+              <button v-for="opt in chartThemeOptions" :key="opt.key" type="button"
+                class="chart-theme-option" :class="{ active: chartTheme === opt.key }"
+                @click="setChartTheme(opt.key)">
+                <span>{{ opt.name }}</span>
+                <span class="theme-dots">
+                  <i v-for="(color, i) in opt.preview" :key="i" :style="{ background: color }"></i>
+                </span>
+              </button>
+            </div>
+          </div>
 
           <div class="color-row">
             <span class="color-label">图表主色</span>
@@ -583,6 +592,6 @@
 
   <script src="/vendor/vue.global.prod.js"></script>
   <script src="/vendor/echarts.min.js"></script>
-  <script src="/app.js?v=12"></script>
+  <script src="/app.js?v=16"></script>
 </body>
 </html>

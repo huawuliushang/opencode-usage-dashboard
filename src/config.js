@@ -46,6 +46,8 @@ const str = (key, fallback) => {
 };
 
 const cookieFile = str('OPENCODE_COOKIE_FILE', './data/secrets/cookie.txt');
+const tlsCertFile = str('TLS_CERT_FILE', '');
+const tlsKeyFile = str('TLS_KEY_FILE', '');
 
 export const config = {
   baseUrl: str('OPENCODE_BASE_URL', 'https://opencode.ai'),
@@ -55,6 +57,9 @@ export const config = {
 
   host: str('HOST', '127.0.0.1'),
   port: num('PORT', 8787),
+  allowInsecureRemote: bool('ALLOW_INSECURE_REMOTE', false),
+  tlsCertFile: tlsCertFile ? (path.isAbsolute(tlsCertFile) ? tlsCertFile : path.join(ROOT, tlsCertFile)) : '',
+  tlsKeyFile: tlsKeyFile ? (path.isAbsolute(tlsKeyFile) ? tlsKeyFile : path.join(ROOT, tlsKeyFile)) : '',
 
   dbPath: path.join(ROOT, str('DB_PATH', './data/usage.db')),
 
