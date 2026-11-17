@@ -135,6 +135,28 @@ function chartTheme() {
   };
 }
 
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+function escapeHtml(v) {
+  return String(v ?? '').replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
+}
+
+// richText 提示框画在 canvas 内，长文案会被图表边界裁掉；HTML + appendToBody 才能溢出面板显示。
+function tooltipBase(t, extra) {
+  return {
+    renderMode: 'html',
+    appendToBody: true,
+    confine: true,
+    backgroundColor: t.tooltipBg,
+    borderColor: t.tooltipBorder,
+    borderWidth: 1,
+    padding: [8, 10],
+    textStyle: { color: t.tooltipText, fontSize: 12 },
+    extraCssText: 'max-width:min(360px,80vw);white-space:normal;word-break:break-word;line-height:1.7;border-radius:10px;box-shadow:0 10px 28px rgba(15,23,42,.22);',
+    ...extra,
+  };
+}
+
 function normalizeHex(value) {
   const v = String(value ?? '').trim();
   if (/^#[0-9a-f]{3}$/i.test(v)) return `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`.toUpperCase();
@@ -472,13 +494,7 @@ const app = createApp({
       c.setOption({
         animation: false,
         backgroundColor: 'transparent',
-        tooltip: {
-          trigger: 'axis',
-          renderMode: 'richText',
-          backgroundColor: t.tooltipBg,
-          borderColor: t.tooltipBorder,
-          textStyle: { color: t.tooltipText },
-        },
+        tooltip: tooltipBase(t, { trigger: 'axis' }),
         legend: { top: 0, type: 'scroll', textStyle: { color: t.text } },
         grid: { left: 56, right: 16, top: 36, bottom: 28 },
         xAxis: {
@@ -867,14 +883,10 @@ const app = createApp({
       c.setOption({
         animation: false,
         backgroundColor: 'transparent',
-        tooltip: {
+        tooltip: tooltipBase(t, {
           trigger: 'item',
-          renderMode: 'richText',
-          backgroundColor: t.tooltipBg,
-          borderColor: t.tooltipBorder,
-          textStyle: { color: t.tooltipText },
-          formatter: (p) => `${p.name}\n${formatUsd(p.value)} (${p.percent}%)`,
-        },
+          formatter: (p) => `${escapeHtml(p.name)}<br/>${formatUsd(p.value)} (${p.percent}%)`,
+        }),
         series: [{
           type: 'pie',
           radius: [r * 0.42, r * 0.9],
@@ -911,23 +923,19 @@ const app = createApp({
       c.setOption({
         animation: false,
         backgroundColor: 'transparent',
-        tooltip: {
+        tooltip: tooltipBase(t, {
           trigger: 'item',
-          renderMode: 'richText',
-          backgroundColor: t.tooltipBg,
-          borderColor: t.tooltipBorder,
-          textStyle: { color: t.tooltipText },
           formatter: (p) => {
             const share = ((p.value / total) * 100).toFixed(1);
             if (p.seriesName === '模型') {
               const within = p.data.accountValue
                 ? ((p.value / p.data.accountValue) * 100).toFixed(1)
                 : '0.0';
-              return `${p.data.account} / ${p.name}\n${formatInt(p.value)} Token（占账号 ${within}%，占总 ${share}%）`;
+              return `${escapeHtml(p.data.account)} / ${escapeHtml(p.name)}<br/>${formatInt(p.value)} Token<br/>占账号 ${within}%，占总 ${share}%`;
             }
-            return `${p.name}\n${formatInt(p.value)} Token（占总 ${share}%）`;
+            return `${escapeHtml(p.name)}<br/>${formatInt(p.value)} Token（占总 ${share}%）`;
           },
-        },
+        }),
         series: [
           {
             name: '账号',
@@ -964,15 +972,11 @@ const app = createApp({
       c.setOption({
         animation: false,
         backgroundColor: 'transparent',
-        tooltip: {
+        tooltip: tooltipBase(t, {
           trigger: 'axis',
           axisPointer: { type: 'shadow' },
-          renderMode: 'richText',
-          backgroundColor: t.tooltipBg,
-          borderColor: t.tooltipBorder,
-          textStyle: { color: t.tooltipText },
-          formatter: (p) => `${p[0].name}\n${formatUsd(p[0].value)}`,
-        },
+          formatter: (p) => `${escapeHtml(p[0].name)}<br/>${formatUsd(p[0].value)}`,
+        }),
         grid: { left: 140, right: 24, top: 16, bottom: 24 },
         xAxis: {
           type: 'value',
@@ -1038,13 +1042,7 @@ const app = createApp({
       c.setOption({
         animation: false,
         backgroundColor: 'transparent',
-        tooltip: {
-          trigger: 'axis',
-          renderMode: 'richText',
-          backgroundColor: t.tooltipBg,
-          borderColor: t.tooltipBorder,
-          textStyle: { color: t.tooltipText },
-        },
+        tooltip: tooltipBase(t, { trigger: 'axis' }),
         legend: { top: 0, textStyle: { color: t.text } },
         grid: { left: 64, right: 16, top: 36, bottom: 28 },
         xAxis: {
