@@ -53,6 +53,8 @@ npm run vendor     # 手动重新复制前端 vendor 文件
 - 日常在 `master` 开发；发布开源版时：`git checkout public && git merge master && git checkout master && git push github public:main`。
 - 分支差异刻意保持最小：英文 `README.md` 与 `LICENSE` 只在 `public` 分支；`README.zh-CN.md` 两个分支共用（**不要**在 master 上改英文 README，也不要在 public 上改中文文档，避免合并冲突）。
 - 用户提交信息、文档默认中文。
+- 提交邮箱必须用 GitHub noreply（`86417202+huawuliushang@users.noreply.github.com`，已配置在仓库本地 git config），不要改回个人邮箱。
+- 示例数据一律用虚构占位（姓名用张三），不得出现真实姓名、workspace ID、邮箱、本机路径等个人信息；涉及隐私的内容改动后要连 git 历史一起清洗（filter-branch + 强推两远程 + 清 refs/original 与 reflog）。
 
 ## 参考文档
 
