@@ -25,6 +25,7 @@ npm start
 - **额度状态**：5 小时/周/月额度进度、重置时间、续费警示、额度消耗曲线。
 - **账号与 Key**：账号、Key 状态与近 7 天用量。
 - **姓名脱敏**：人员姓名默认只显示第一个字，其余用 `*` 代替（张三 → 钟\*\*），页面、接口、CSV 导出统一处理；`.env` 里 `MASK_NAMES=false` 可关闭。
+- **主题与配色**：明暗主题切换（防闪烁），内置多套图表配色方案，支持自定义并持久化到本地。
 
 ## 登录（页面保护）
 
@@ -51,7 +52,14 @@ AUTH_PASSWORD=你的密码
 HOST=0.0.0.0
 ```
 
-**注意**：Basic Auth 的用户名密码在 HTTP 下是明文 Base64 传输，可能被同一网络里的人抓包。局域网使用建议加一层 HTTPS 反向代理（如 Caddy/Nginx），或者干脆保持 `127.0.0.1` 只在本机用。
+**注意**：Basic Auth 的用户名密码在 HTTP 下是明文 Base64 传输，可能被同一网络里的人抓包。服务内置 HTTPS 支持：
+
+```dotenv
+TLS_CERT_FILE=./data/secrets/cert.pem
+TLS_KEY_FILE=./data/secrets/key.pem
+```
+
+证书和私钥必须同时配置（PEM 格式），只填一个会拒绝启动；未启用 TLS 时监听非本机地址也会拒绝启动（确需明文暴露才设 `ALLOW_INSECURE_REMOTE=true`，不推荐）。也可以放在 Caddy/Nginx 等 HTTPS 反向代理后面，或者干脆保持 `127.0.0.1` 只在本机用。
 
 ## 配置 Cookie
 
@@ -102,6 +110,8 @@ Get-Content curl.txt -Raw | npm run auth:set
 
 | 接口 | 说明 |
 |---|---|
+| `/api/meta` | 页面初始化元数据（账号、模型列表、数据范围、时区、配色默认值） |
+| `/api/color-settings`（GET / PUT） | 图表配色设置的读取与保存 |
 | `/api/stats/summary` | 汇总（成本、请求数、成功率、Token、缓存命中、耗时） |
 | `/api/stats/timeseries` | 时间序列，`bucket=hour\|day`，`groupBy=account\|model\|none` |
 | `/api/stats/breakdown` | 分组排行，`by=account\|account_model\|model\|app\|protocol\|outcome\|status` |
@@ -111,8 +121,11 @@ Get-Content curl.txt -Raw | npm run auth:set
 | `/api/status/latest`、`/api/status/history` | 额度状态与历史 |
 | `/api/health` | 认证状态、覆盖水位、缺口、回填进度 |
 | `/api/backfill/current`、`/api/backfill/history`、`/api/gaps` | 回填任务与数据缺口 |
-| `/api/auth/status`、`POST /api/auth/cookie` | Cookie 状态与更新（仅本机） |
+| `/api/sync-runs` | 最近同步任务记录 |
+| `/api/auth/status`、`POST /api/auth/parse`、`POST /api/auth/cookie` | Cookie 状态 / 粘贴内容解析预览（不保存）/ 更新（仅本机） |
+| `POST /api/status/refresh` | 立即刷新额度状态与服务账号 |
 | `POST /api/sync`、`POST /api/sync/backfill` | 手动同步 / 回填 |
+| `/api/status-snapshot` | 最新一条 Go 额度快照 |
 | `/api/export.csv` | 按当前筛选导出 CSV |
 
 > 所有 `POST` / `PUT` 写操作需要请求头 `x-opencode-usage: 1`，且跨站 `Origin` 会被拒绝；页面操作会自动带上，自己用 curl 调用时要手动加。对外暴露时请启用 `TLS_CERT_FILE` / `TLS_KEY_FILE` 或放在 HTTPS 反向代理后。
@@ -124,11 +137,14 @@ Get-Content curl.txt -Raw | npm run auth:set
 ```
 src/
   config.js            配置（读取 .env）
+  auth.js              页面登录（HTTP Basic Auth）
+  rate-limit.js        登录失败 / 写请求限流
+  color-*.js           图表配色默认值与用户设置持久化
   db/                  SQLite（node:sqlite）与建表
   opencode/            Console 接口客户端、Cookie 管理
   sync/                认证状态机、同步引擎、回填
   routes/api.js        REST API
-  server.js            Fastify + 静态页面
+  server.js            Fastify + 静态页面 + 安全头 + TLS
   scripts/             sync-once / auth-set
 web/                   前端（Vue 3 + ECharts，无需构建）
 data/usage.db          SQLite 数据
