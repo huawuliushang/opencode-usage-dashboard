@@ -1,5 +1,7 @@
 # OpenCode Usage Dashboard
 
+![License](https://img.shields.io/badge/license-MIT-blue) ![Node](https://img.shields.io/badge/node-%E2%89%A524-green) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey)
+
 A self-hosted dashboard for [OpenCode](https://opencode.ai) Console (Go plan) usage: it periodically syncs request logs, service accounts and subscription quota to a local SQLite database, and serves a web UI for stats, filtering and CSV export.
 
 > 🇨🇳 中文文档：[README.zh-CN.md](README.zh-CN.md) · 完整使用手册（中文）：[docs/使用手册.md](docs/使用手册.md)
