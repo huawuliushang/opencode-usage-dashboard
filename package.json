@@ -1,9 +1,28 @@
 {
-  "name": "opencode-usage",
+  "name": "opencode-usage-dashboard",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "OpenCode Console 用量同步、统计与筛选面板",
+  "license": "MIT",
+  "author": "huawuliushang",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/huawuliushang/opencode-usage-dashboard.git"
+  },
+  "keywords": [
+    "opencode",
+    "usage",
+    "dashboard",
+    "analytics",
+    "sqlite",
+    "fastify",
+    "vue3",
+    "echarts"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "postinstall": "node scripts/copy-vendor.mjs",
     "vendor": "node scripts/copy-vendor.mjs",
