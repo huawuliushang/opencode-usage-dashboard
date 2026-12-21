@@ -29,6 +29,7 @@ On first start the service backfills the last 29 days of logs (the upstream API 
 - **Quota status**: 5-hour / weekly / monthly quota progress, reset times, renewal warnings, quota consumption curve.
 - **Accounts & keys**: account and key status plus last-7-day usage.
 - **Name masking**: person names show only the first character (`张三` → `张*`) — applied consistently across pages, APIs and CSV export. Disable with `MASK_NAMES=false` in `.env`.
+- **Themes & colors**: light/dark theme toggle (with no-flash boot), several built-in chart color palettes, fully customizable and persisted locally.
 
 ## Login (page protection)
 
@@ -53,7 +54,14 @@ The server listens on `127.0.0.1` (localhost only) by default. To expose it:
 HOST=0.0.0.0
 ```
 
-Non-loopback hosts require TLS (`TLS_CERT_FILE` / `TLS_KEY_FILE`) unless you explicitly set `ALLOW_INSECURE_REMOTE=true`. Basic Auth credentials are sent as base64 in cleartext over HTTP — put the service behind an HTTPS reverse proxy (Caddy/Nginx) if others can reach the network.
+Non-loopback hosts require TLS unless you explicitly set `ALLOW_INSECURE_REMOTE=true`. The server has built-in HTTPS support:
+
+```dotenv
+TLS_CERT_FILE=./data/secrets/cert.pem
+TLS_KEY_FILE=./data/secrets/key.pem
+```
+
+Both paths must be set (PEM format) or startup is refused — the same applies to non-loopback HTTP without TLS. Alternatively put the service behind an HTTPS reverse proxy (Caddy/Nginx). Basic Auth credentials are sent as base64 in cleartext over HTTP, so don't expose it plaintext on networks you don't control.
 
 ## Cookie configuration
 
@@ -104,6 +112,8 @@ Get-Content curl.txt -Raw | npm run auth:set
 
 | Endpoint | Description |
 |---|---|
+| `/api/meta` | Page bootstrap metadata (accounts, models, data range, timezone, color defaults) |
+| `/api/color-settings` (GET / PUT) | Read and save chart color settings |
 | `/api/stats/summary` | Summary (cost, requests, success rate, tokens, cache hits, latency) |
 | `/api/stats/timeseries` | Time series, `bucket=hour\|day`, `groupBy=account\|model\|none` |
 | `/api/stats/breakdown` | Grouped rankings, `by=account\|account_model\|model\|app\|protocol\|outcome\|status` |
@@ -113,8 +123,11 @@ Get-Content curl.txt -Raw | npm run auth:set
 | `/api/status/latest`, `/api/status/history` | Quota status and history |
 | `/api/health` | Auth status, coverage watermark, gaps, backfill progress |
 | `/api/backfill/current`, `/api/backfill/history`, `/api/gaps` | Backfill jobs and data gaps |
-| `/api/auth/status`, `POST /api/auth/cookie` | Cookie status and update (localhost only) |
+| `/api/sync-runs` | Recent sync task runs |
+| `/api/auth/status`, `POST /api/auth/parse`, `POST /api/auth/cookie` | Cookie status / parse-preview of pasted content (no save) / update (localhost only) |
+| `POST /api/status/refresh` | Force-refresh quota status and service accounts |
 | `POST /api/sync`, `POST /api/sync/backfill` | Manual sync / backfill |
+| `/api/status-snapshot` | Latest Go quota snapshot |
 | `/api/export.csv` | CSV export with current filters |
 
 > All `POST` / `PUT` requests additionally require the header `x-opencode-usage: 1`, and cross-site `Origin` headers are rejected. The web UI sends it automatically; add it manually when using curl.
@@ -126,11 +139,14 @@ Filter parameters: `from`, `to` (epoch ms), `account` (repeatable), `model` (rep
 ```
 src/
   config.js            Configuration (.env loader)
+  auth.js              Page login (HTTP Basic Auth)
+  rate-limit.js        Login-failure / write-request rate limiting
+  color-*.js           Chart color defaults and user settings persistence
   db/                  SQLite (node:sqlite) and schema
   opencode/            Console API client, cookie management
   sync/                Sync engine, backfill state machine
   routes/api.js        REST API
-  server.js            Fastify + static pages
+  server.js            Fastify + static pages + security headers + TLS
   scripts/             sync-once / auth-set
 web/                   Frontend (Vue 3 + ECharts, no build step)
 data/usage.db          SQLite data
