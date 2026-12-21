@@ -1,5 +1,7 @@
 # OpenCode 用量面板
 
+![License](https://img.shields.io/badge/license-MIT-blue) ![Node](https://img.shields.io/badge/node-%E2%89%A524-green) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey)
+
 后台定时同步 OpenCode Console 的请求日志、服务账号与 Go 订阅额度到本地 SQLite，并提供一个可统计、筛选、导出的 Web 页面。
 
 > 完整使用说明见 **[docs/使用手册.md](docs/使用手册.md)**；设计方案见 [docs/opencode-usage-design.md](docs/opencode-usage-design.md)。
